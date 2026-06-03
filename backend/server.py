@@ -1,60 +1,526 @@
-from fastapi import FastAPI, APIRouter
-from dotenv import load_dotenv
-from starlette.middleware.cors import CORSMiddleware
-from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
+"""Hotel Delfino - menu & order management backend."""
+from datetime import datetime, timedelta, timezone
+from io import BytesIO
 from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+from typing import List, Optional, Literal
+import base64
+import logging
+import os
 import uuid
-from datetime import datetime
 
+import qrcode
+import resend
+from dotenv import load_dotenv
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
+from fastapi.responses import Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from jose import JWTError, jwt
+from motor.motor_asyncio import AsyncIOMotorClient
+from passlib.context import CryptContext
+from pydantic import BaseModel, EmailStr, Field
+from reportlab.lib.pagesizes import A6
+from reportlab.lib.units import mm
+from reportlab.pdfgen import canvas as pdf_canvas
+from starlette.middleware.cors import CORSMiddleware
+
+from seed_data import ALLERGEN_LEGEND, FROZEN_NOTE, WEEK_MENUS
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+logger = logging.getLogger("hotel_delfino")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
-# Create the main app without a prefix
-app = FastAPI()
+# Config
+MONGO_URL = os.environ["MONGO_URL"]
+DB_NAME = os.environ.get("DB_NAME", "hotel_delfino")
+JWT_SECRET = os.environ.get("JWT_SECRET", "delfino-super-secret-change-me")
+JWT_ALGO = "HS256"
+JWT_EXPIRE_HOURS = 24
 
-# Create a router with the /api prefix
-api_router = APIRouter(prefix="/api")
+ADMIN_EMAIL_SEED = "admin@hotel.com"
+ADMIN_PASSWORD_SEED = "admin123"
+
+HOTEL_NAME = "Hotel Delfino - Isola d'Elba"
+
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+if RESEND_API_KEY:
+    resend.api_key = RESEND_API_KEY
+
+# Database
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
+
+# Security
+pwd_ctx = CryptContext(schemes=["bcrypt"], deprecated="auto")
+bearer = HTTPBearer(auto_error=False)
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+def hash_password(p: str) -> str:
+    return pwd_ctx.hash(p)
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
-@api_router.get("/")
-async def root():
-    return {"message": "Hello World"}
+def verify_password(p: str, hashed: str) -> bool:
+    try:
+        return pwd_ctx.verify(p, hashed)
+    except Exception:
+        return False
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+def create_token(email: str) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {"sub": email, "iat": now, "exp": now + timedelta(hours=JWT_EXPIRE_HOURS)}
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGO)
 
-# Include the router in the main app
-app.include_router(api_router)
 
+async def get_current_admin(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> dict:
+    if not creds:
+        raise HTTPException(status_code=401, detail="Missing token")
+    try:
+        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALGO])
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    email = payload.get("sub")
+    user = await db.users.find_one({"email": email}, {"_id": 0, "password_hash": 0})
+    if not user or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Not allowed")
+    return user
+
+
+# Models
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    admin_email: str
+
+
+class L10n(BaseModel):
+    it: str
+    en: str
+    de: str
+
+
+class MenuItem(BaseModel):
+    id: str
+    name: L10n
+    allergens: List[str] = []
+
+
+class MenuCategory(BaseModel):
+    key: str
+    title: L10n
+    items: List[MenuItem]
+
+
+class Menu(BaseModel):
+    day_of_week: int = Field(..., ge=0, le=6)
+    title: L10n
+    categories: List[MenuCategory]
+
+
+class MenuUpdate(BaseModel):
+    title: L10n
+    categories: List[MenuCategory]
+
+
+class SelectedItem(BaseModel):
+    item_id: str
+    category_key: str
+    name_it: str
+
+
+class OrderCreate(BaseModel):
+    table_number: str
+    room_number: str
+    notes: Optional[str] = None
+    items: List[SelectedItem]
+    language: Literal["it", "en", "de"] = "it"
+
+
+class Order(BaseModel):
+    id: str
+    table_number: str
+    room_number: str
+    notes: Optional[str] = None
+    items: List[SelectedItem]
+    language: str
+    day_of_week: int
+    menu_title_it: str
+    created_at: str
+    status: str = "new"
+    emailed_at: Optional[str] = None
+
+
+class SettingsModel(BaseModel):
+    hotel_name: str = HOTEL_NAME
+    printer_email: str = ""
+    guest_app_url: str = ""
+
+
+class SettingsUpdate(BaseModel):
+    hotel_name: Optional[str] = None
+    printer_email: Optional[str] = None
+    guest_app_url: Optional[str] = None
+
+
+class EmailRequest(BaseModel):
+    to: Optional[str] = None
+
+
+# App
+app = FastAPI(title="Hotel Delfino API")
+api = APIRouter(prefix="/api")
+
+
+@app.on_event("startup")
+async def on_startup() -> None:
+    # Seed admin
+    if not await db.users.find_one({"email": ADMIN_EMAIL_SEED}):
+        await db.users.insert_one({
+            "email": ADMIN_EMAIL_SEED,
+            "password_hash": hash_password(ADMIN_PASSWORD_SEED),
+            "role": "admin",
+            "is_active": True,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+        logger.info("Seeded admin user %s", ADMIN_EMAIL_SEED)
+
+    # Seed menus (one per day_of_week 0..6) if missing
+    for dow, payload in WEEK_MENUS.items():
+        if not await db.menus.find_one({"day_of_week": dow}):
+            await db.menus.insert_one({
+                "day_of_week": dow,
+                "title": payload["title"],
+                "categories": payload["categories"],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
+    logger.info("Seeded %d menus", len(WEEK_MENUS))
+
+    # Seed settings
+    if not await db.settings.find_one({"_id": "main"}):
+        await db.settings.insert_one({
+            "_id": "main",
+            "hotel_name": HOTEL_NAME,
+            "printer_email": "",
+            "guest_app_url": os.environ.get("EXPO_PUBLIC_BACKEND_URL", ""),
+        })
+
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    client.close()
+
+
+# ---------- Auth ----------
+@api.post("/auth/login", response_model=TokenResponse)
+async def login(body: LoginRequest) -> TokenResponse:
+    user = await db.users.find_one({"email": body.email.lower()})
+    if not user or not verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Email o password errati")
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Accesso non autorizzato")
+    return TokenResponse(access_token=create_token(user["email"]), admin_email=user["email"])
+
+
+@api.get("/auth/me")
+async def me(current=Depends(get_current_admin)) -> dict:
+    return {"email": current["email"], "role": current["role"]}
+
+
+# ---------- Meta ----------
+@api.get("/meta/allergens")
+async def get_allergens() -> dict:
+    return {"allergens": ALLERGEN_LEGEND, "frozen_note": FROZEN_NOTE}
+
+
+@api.get("/meta/info")
+async def get_hotel_info() -> dict:
+    s = await db.settings.find_one({"_id": "main"}, {"_id": 0})
+    return s or {"hotel_name": HOTEL_NAME, "printer_email": "", "guest_app_url": ""}
+
+
+# ---------- Menus ----------
+def _today_dow() -> int:
+    # ISO weekday: Monday=0 ... Sunday=6
+    return datetime.now().weekday()
+
+
+@api.get("/menus/today")
+async def get_today_menu() -> dict:
+    dow = _today_dow()
+    menu = await db.menus.find_one({"day_of_week": dow}, {"_id": 0})
+    if not menu:
+        raise HTTPException(status_code=404, detail="Menu non disponibile")
+    menu["allergens"] = ALLERGEN_LEGEND
+    menu["frozen_note"] = FROZEN_NOTE
+    return menu
+
+
+@api.get("/menus/{day}")
+async def get_menu_by_day(day: int) -> dict:
+    if day < 0 or day > 6:
+        raise HTTPException(status_code=400, detail="day must be 0..6")
+    menu = await db.menus.find_one({"day_of_week": day}, {"_id": 0})
+    if not menu:
+        raise HTTPException(status_code=404, detail="Menu non trovato")
+    menu["allergens"] = ALLERGEN_LEGEND
+    menu["frozen_note"] = FROZEN_NOTE
+    return menu
+
+
+@api.put("/admin/menus/{day}")
+async def update_menu(day: int, body: MenuUpdate, _=Depends(get_current_admin)) -> dict:
+    if day < 0 or day > 6:
+        raise HTTPException(status_code=400, detail="day must be 0..6")
+    payload = body.model_dump()
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.menus.update_one({"day_of_week": day}, {"$set": payload}, upsert=True)
+    out = await db.menus.find_one({"day_of_week": day}, {"_id": 0})
+    return out
+
+
+# ---------- Orders ----------
+@api.post("/orders")
+async def create_order(body: OrderCreate) -> dict:
+    dow = _today_dow()
+    menu = await db.menus.find_one({"day_of_week": dow}, {"_id": 0})
+    menu_title_it = menu["title"]["it"] if menu else "Menu"
+    order_id = str(uuid.uuid4())
+    doc = {
+        "_id": order_id,
+        "id": order_id,
+        "table_number": body.table_number,
+        "room_number": body.room_number,
+        "notes": body.notes,
+        "items": [i.model_dump() for i in body.items],
+        "language": body.language,
+        "day_of_week": dow,
+        "menu_title_it": menu_title_it,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "status": "new",
+        "emailed_at": None,
+    }
+    await db.orders.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.get("/orders")
+async def list_orders(
+    date: Optional[str] = Query(None, description="YYYY-MM-DD filter (server local)"),
+    table: Optional[str] = Query(None),
+    _=Depends(get_current_admin),
+) -> dict:
+    q: dict = {}
+    if date:
+        q["created_at"] = {"$regex": f"^{date}"}
+    if table:
+        q["table_number"] = table
+    cursor = db.orders.find(q, {"_id": 0}).sort("created_at", -1).limit(500)
+    items = await cursor.to_list(length=500)
+    return {"orders": items, "count": len(items)}
+
+
+@api.get("/orders/{order_id}")
+async def get_order(order_id: str, _=Depends(get_current_admin)) -> dict:
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Ordine non trovato")
+    return order
+
+
+def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
+    """Build A6 portrait PDF docket for an order."""
+    buf = BytesIO()
+    page = (A6[0], A6[1])  # 105mm x 148mm
+    c = pdf_canvas.Canvas(buf, pagesize=page)
+    width, height = page
+    margin = 6 * mm
+    y = height - margin
+
+    # Header
+    c.setFont("Helvetica-Bold", 11)
+    c.drawString(margin, y, hotel_name[:38])
+    y -= 5 * mm
+    c.setFont("Helvetica", 8)
+    c.drawString(margin, y, "COMANDA")
+    # Order ID short
+    c.drawRightString(width - margin, y, f"#{order['id'][:8].upper()}")
+    y -= 3 * mm
+    c.setLineWidth(0.5)
+    c.line(margin, y, width - margin, y)
+    y -= 4 * mm
+
+    # Table & Room
+    c.setFont("Helvetica-Bold", 14)
+    c.drawString(margin, y, f"Tavolo: {order.get('table_number', '-')}")
+    c.drawRightString(width - margin, y, f"Camera: {order.get('room_number', '-')}")
+    y -= 5 * mm
+
+    c.setFont("Helvetica", 7)
+    try:
+        dt = datetime.fromisoformat(order["created_at"].replace("Z", "+00:00"))
+        date_str = dt.strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        date_str = order.get("created_at", "")
+    c.drawString(margin, y, f"Data: {date_str}")
+    y -= 3 * mm
+    c.drawString(margin, y, f"Menu: {order.get('menu_title_it', '')}")
+    y -= 4 * mm
+    c.line(margin, y, width - margin, y)
+    y -= 4 * mm
+
+    # Group items by category
+    items_by_cat: dict = {}
+    for it in order.get("items", []):
+        items_by_cat.setdefault(it["category_key"], []).append(it)
+
+    cat_labels = {
+        "antipasto": "Antipasto",
+        "primi": "Primi",
+        "secondi": "Secondi",
+        "contorni": "Contorni",
+        "dolce": "Dolce / Frutta",
+    }
+
+    for key in ["antipasto", "primi", "secondi", "contorni", "dolce"]:
+        if key not in items_by_cat:
+            continue
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(margin, y, cat_labels.get(key, key).upper())
+        y -= 4 * mm
+        c.setFont("Helvetica", 9)
+        for it in items_by_cat[key]:
+            name = it.get("name_it", "")
+            # wrap simple
+            max_chars = 42
+            line = "• " + (name if len(name) <= max_chars else name[: max_chars - 1] + "…")
+            c.drawString(margin + 1 * mm, y, line)
+            y -= 4 * mm
+            if y < margin + 20 * mm:
+                c.showPage()
+                y = height - margin
+        y -= 1 * mm
+
+    if order.get("notes"):
+        y -= 2 * mm
+        c.setFont("Helvetica-Bold", 9)
+        c.drawString(margin, y, "NOTE")
+        y -= 4 * mm
+        c.setFont("Helvetica", 9)
+        notes = order["notes"]
+        for chunk in [notes[i:i + 42] for i in range(0, len(notes), 42)]:
+            c.drawString(margin + 1 * mm, y, chunk)
+            y -= 4 * mm
+
+    # Footer
+    c.setFont("Helvetica-Oblique", 6)
+    c.drawString(margin, margin, f"ID ordine: {order['id']}")
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@api.get("/orders/{order_id}/pdf")
+async def order_pdf(order_id: str, token: Optional[str] = None) -> Response:
+    # Support both Bearer header and ?token=... (so <a> links / RN print can fetch)
+    if token:
+        try:
+            payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGO])
+            email = payload.get("sub")
+            user = await db.users.find_one({"email": email})
+            if not user or user.get("role") != "admin":
+                raise HTTPException(status_code=403, detail="Not allowed")
+        except JWTError:
+            raise HTTPException(status_code=401, detail="Invalid token")
+    else:
+        raise HTTPException(status_code=401, detail="Missing token")
+
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Ordine non trovato")
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    pdf_bytes = _generate_a6_pdf(order, settings.get("hotel_name", HOTEL_NAME))
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="comanda_{order["table_number"]}_{order["id"][:8]}.pdf"'},
+    )
+
+
+@api.post("/orders/{order_id}/email")
+async def email_order(order_id: str, body: EmailRequest, _=Depends(get_current_admin)) -> dict:
+    if not RESEND_API_KEY:
+        raise HTTPException(status_code=400, detail="Resend non configurato. Aggiungi RESEND_API_KEY nelle impostazioni server.")
+    order = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not order:
+        raise HTTPException(status_code=404, detail="Ordine non trovato")
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    to_email = (body.to or settings.get("printer_email") or "").strip()
+    if not to_email:
+        raise HTTPException(status_code=400, detail="Email destinatario non configurata")
+
+    pdf_bytes = _generate_a6_pdf(order, settings.get("hotel_name", HOTEL_NAME))
+    encoded = base64.b64encode(pdf_bytes).decode("utf-8")
+    short_id = order["id"][:8].upper()
+    try:
+        resend.Emails.send({
+            "from": os.environ.get("EMAIL_FROM", "Hotel Delfino <onboarding@resend.dev>"),
+            "to": [to_email],
+            "subject": f"Comanda Tavolo {order['table_number']} - Camera {order['room_number']} (#{short_id})",
+            "html": f"<p>Comanda in allegato.<br/>Tavolo: <strong>{order['table_number']}</strong> &middot; Camera: <strong>{order['room_number']}</strong></p>",
+            "attachments": [{
+                "filename": f"comanda_{order['table_number']}_{short_id}.pdf",
+                "content": encoded,
+                "content_type": "application/pdf",
+            }],
+        })
+    except Exception as e:
+        logger.exception("Resend send failed")
+        raise HTTPException(status_code=502, detail=f"Invio email fallito: {e}")
+
+    await db.orders.update_one(
+        {"id": order_id},
+        {"$set": {"emailed_at": datetime.now(timezone.utc).isoformat(), "status": "sent"}},
+    )
+    return {"ok": True, "to": to_email}
+
+
+# ---------- Settings ----------
+@api.get("/admin/settings")
+async def get_settings(_=Depends(get_current_admin)) -> dict:
+    s = await db.settings.find_one({"_id": "main"}, {"_id": 0})
+    return s or {}
+
+
+@api.put("/admin/settings")
+async def update_settings(body: SettingsUpdate, _=Depends(get_current_admin)) -> dict:
+    update = {k: v for k, v in body.model_dump().items() if v is not None}
+    if update:
+        await db.settings.update_one({"_id": "main"}, {"$set": update}, upsert=True)
+    s = await db.settings.find_one({"_id": "main"}, {"_id": 0})
+    return s or {}
+
+
+# ---------- QR ----------
+@api.get("/qr.png")
+async def qr_png(url: Optional[str] = None) -> Response:
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    target = url or settings.get("guest_app_url") or os.environ.get("EXPO_PUBLIC_BACKEND_URL", "")
+    img = qrcode.make(target or "https://example.com")
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png")
+
+
+# Include & CORS
+app.include_router(api)
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -62,14 +528,3 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()

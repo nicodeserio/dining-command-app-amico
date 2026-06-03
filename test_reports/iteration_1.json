@@ -1,0 +1,43 @@
+{
+  "summary": "Backend: 30/30 pytest tests PASS (auth, menus 0..6, orders create+list+detail+filters, PDF with token, email returns 400 without RESEND_API_KEY, settings GET/PUT, admin menu PUT, QR PNG, auth rejection). Frontend (mobile viewport 390x844): guest home renders 5 categories with allergen badges + legend + frozen note, IT/EN/DE language switcher changes CTA text correctly; order flow selects dishes, validates table/room/items, submits and navigates to /success showing table=42, room=101, order id F90C0D27. Admin: login redirects to /admin, orders list visible, filter by table=42 returns 1 card, order detail shows docket preview + Scarica/Stampa A6 + Condividi + email printer block, settings save persists, menus editor allows day switching (7 tabs) and save. QR page renders QR image. Minor: React Hooks order warning in index.tsx was fixed (useT() was being called twice). RN web deprecation warnings present (pointerEvents prop, shadow* props) - cosmetic. Backend bcrypt version warning at startup is harmless (trapped by passlib).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "startup", "issue": "passlib bcrypt version detection AttributeError (trapped, non-fatal). Consider pinning bcrypt<4 or upgrading passlib."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "all", "issues": ["RN-web deprecation warnings: 'shadow*' style props (use boxShadow) and props.pointerEvents (use style.pointerEvents) - cosmetic only on web preview"]}
+    ],
+    "react_native_issues": [
+      {"component": "GuestHome (/app/frontend/app/index.tsx:145)", "issue": "FIXED by test agent: useT() was called twice (line 21 as tt and inline at line 145), which combined with the early return branches (loading/error) violated React Rules of Hooks ('change in the order of Hooks called by GuestHome'). Replaced inline useT()() with the existing tt() reference."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_backend_api.py",
+    "/app/test_reports/pytest/iteration_1.xml"
+  ],
+  "action_items": [
+    "Optional: silence passlib bcrypt warning by pinning bcrypt<4 in backend/requirements.txt (cosmetic, auth works fine)",
+    "Optional: migrate shadow* styles to boxShadow and props.pointerEvents to style.pointerEvents to clear RN-web deprecation warnings"
+  ],
+  "critical_code_review_comments": [
+    "server.py is a single 530-line module; acceptable for current scope but consider splitting (routers/auth.py, routers/orders.py, routers/menus.py) if it grows",
+    "PDF generation in _generate_a6_pdf is synchronous inside an async endpoint; fine for A6 size but could move to threadpool if larger menus are added",
+    "Order documents stored with both _id and id set to same uuid - intentional; responses correctly exclude _id"
+  ],
+  "updated_files": [
+    "/app/frontend/app/index.tsx (fixed React Hooks order warning - removed duplicate useT() call inline)",
+    "/app/backend/tests/__init__.py (created)",
+    "/app/backend/tests/test_backend_api.py (new pytest suite, 30 tests)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "Created 2 TEST_ orders via UI flow (table T99 / 42) and TEST_save settings entry; safe to leave as test fixtures. Admin & 7 daily menus auto-seeded on backend startup.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Backend public URL is EXPO_PUBLIC_BACKEND_URL = https://dining-command-app.preview.emergentagent.com (frontend uses EXPO_PUBLIC_BACKEND_URL, not EXPO_BACKEND_URL). Admin credentials: admin@hotel.com/admin123. RESEND_API_KEY is intentionally empty so /api/orders/{id}/email must return 400. PDF endpoint uses ?token= query param (not Bearer header). All testIDs present and stable: login-email/password/submit-btn, start-order-btn, input-table/room/notes, select-{itemId}, submit-order-btn, success-table/room/id, order-card-{uuid}, filter-date/table, apply-filter-btn, day-tab-0..6, setting-hotel/printer/url, save-settings-btn, download-pdf-btn, share-btn, printer-email-input, email-order-btn.",
+  "rca_of_issue": "React Hooks order warning RCA: In /app/frontend/app/index.tsx, useT() was invoked twice per render: at line 21 (`const tt = useT()`) and again inline at line 145 (`{useT()('start_order')}`). Because two early returns (loading/error branches lines 42-55) could short-circuit before reaching the JSX with the second useT() call, the number of hooks executed varied between renders, triggering 'React has detected a change in the order of Hooks'. Fix: replaced the inline second call with the existing `tt` reference. Verified by re-running the guest flow and observing no further hook-order errors."
+}
