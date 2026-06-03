@@ -1,0 +1,247 @@
+{
+  "theme": "Light",
+  "archetype": "Organic & Earthy",
+  "brand": {
+    "name": "Hotel Delfino - Isola d'Elba",
+    "vibe": "Mediterranean coastal hotel, elegant, warm, functional",
+    "target_audience": "Italian, English, and German tourists, plus hotel staff (caposala)"
+  },
+  "colors": {
+    "primary": "#2C5234",
+    "primary_light": "#E9F0EB",
+    "secondary": "#D26046",
+    "secondary_light": "#FBEAE7",
+    "background": "#FDFBF7",
+    "surface": "#FFFFFF",
+    "text_main": "#1A1C19",
+    "text_muted": "#6B7068",
+    "border": "#E1E3DF",
+    "error": "#B00020",
+    "success": "#388E3C",
+    "warning": "#F57C00"
+  },
+  "typography": {
+    "primary_font": "Playfair Display",
+    "secondary_font": "Manrope",
+    "scales": {
+      "h1": {
+        "fontSize": 32,
+        "fontFamily": "Playfair Display",
+        "fontWeight": "700",
+        "lineHeight": 40
+      },
+      "h2": {
+        "fontSize": 24,
+        "fontFamily": "Playfair Display",
+        "fontWeight": "600",
+        "lineHeight": 32
+      },
+      "h3": {
+        "fontSize": 18,
+        "fontFamily": "Manrope",
+        "fontWeight": "600",
+        "lineHeight": 26
+      },
+      "body_large": {
+        "fontSize": 16,
+        "fontFamily": "Manrope",
+        "fontWeight": "400",
+        "lineHeight": 24
+      },
+      "body": {
+        "fontSize": 14,
+        "fontFamily": "Manrope",
+        "fontWeight": "400",
+        "lineHeight": 20
+      },
+      "caption": {
+        "fontSize": 12,
+        "fontFamily": "Manrope",
+        "fontWeight": "500",
+        "lineHeight": 16,
+        "textTransform": "uppercase",
+        "letterSpacing": 1.2
+      }
+    }
+  },
+  "spacing": {
+    "xs": 4,
+    "sm": 8,
+    "md": 16,
+    "lg": 24,
+    "xl": 32,
+    "2xl": 48
+  },
+  "radii": {
+    "sm": 4,
+    "md": 8,
+    "lg": 12,
+    "xl": 24,
+    "full": 9999
+  },
+  "shadows": {
+    "sm": "0px 1px 2px rgba(0, 0, 0, 0.05)",
+    "md": "0px 4px 6px -1px rgba(0, 0, 0, 0.1), 0px 2px 4px -1px rgba(0, 0, 0, 0.06)",
+    "lg": "0px 10px 15px -3px rgba(0, 0, 0, 0.1), 0px 4px 6px -2px rgba(0, 0, 0, 0.05)"
+  },
+  "components": {
+    "button": {
+      "primary": {
+        "backgroundColor": "#2C5234",
+        "borderRadius": 8,
+        "paddingVertical": 16,
+        "paddingHorizontal": 24,
+        "alignItems": "center"
+      },
+      "secondary": {
+        "backgroundColor": "transparent",
+        "borderWidth": 1,
+        "borderColor": "#2C5234",
+        "borderRadius": 8,
+        "paddingVertical": 16,
+        "paddingHorizontal": 24,
+        "alignItems": "center"
+      },
+      "text": {
+        "color": "#FFFFFF",
+        "fontFamily": "Manrope",
+        "fontWeight": "600",
+        "fontSize": 16
+      }
+    },
+    "card": {
+      "backgroundColor": "#FFFFFF",
+      "borderRadius": 12,
+      "padding": 16,
+      "shadowColor": "#000",
+      "shadowOffset": {
+        "width": 0,
+        "height": 2
+      },
+      "shadowOpacity": 0.05,
+      "shadowRadius": 4,
+      "elevation": 2
+    },
+    "allergen_badge": {
+      "backgroundColor": "#FBEAE7",
+      "borderRadius": 4,
+      "paddingVertical": 2,
+      "paddingHorizontal": 6,
+      "borderWidth": 1,
+      "borderColor": "#D26046"
+    },
+    "language_switcher": {
+      "flexDirection": "row",
+      "gap": 8,
+      "active": {
+        "borderBottomWidth": 2,
+        "borderColor": "#2C5234"
+      },
+      "inactive": {
+        "opacity": 0.5
+      }
+    }
+  },
+  "screens": {
+    "guest_menu_landing": {
+      "layout": "ScrollView with a large hero image at the top. The rest of the content overlaps the image slightly with a white background and top border radius.",
+      "elements": [
+        "Language Switcher (Top Right)",
+        "Hero Image (Coastal Vibe)",
+        "Hotel Logo/Name",
+        "Day of the week header (e.g., 'Menu di Oggi')",
+        "Categories List (Antipasti, Primi, ecc.)"
+      ]
+    },
+    "multi_step_order_form": {
+      "layout": "Step-by-step wizard. Horizontal ScrollView for steps or simple vertical list with category headers.",
+      "elements": [
+        "Category Header (H2)",
+        "Item Cards (Title, Description, Allergen Badges, Select Radio/Checkbox)",
+        "Sticky Bottom Bar for 'Next' or 'Submit Order'"
+      ]
+    },
+    "order_confirmation": {
+      "layout": "Centered success layout with summary list.",
+      "elements": [
+        "Checkmark Icon",
+        "Success Message (H2)",
+        "Table & Room Details",
+        "Order Summary List",
+        "Return to Home Button"
+      ]
+    },
+    "admin_login": {
+      "layout": "Centered form in a full-height view with a soft sand background.",
+      "elements": [
+        "Logo",
+        "Email Input",
+        "Password Input",
+        "Login Button"
+      ]
+    },
+    "admin_orders_list": {
+      "layout": "FlatList of orders with top filtering.",
+      "elements": [
+        "Date Picker / Filter Bar",
+        "Table Number Filter",
+        "Order Cards (Table, Room, Status, Timestamp)",
+        "Floating Action Button for 'Print All' (optional)"
+      ]
+    },
+    "admin_order_detail": {
+      "layout": "Scrollable view showing exact A6 docket format on screen.",
+      "elements": [
+        "Print A6 Button",
+        "Email to Printer Button",
+        "Share Native Button",
+        "Order Items List by Category"
+      ]
+    },
+    "admin_menu_editor": {
+      "layout": "Tabbed view for Days of the Week. List of categories with edit capabilities.",
+      "elements": [
+        "Day Tabs (Mon-Sun)",
+        "Category Sections",
+        "Add Item Button",
+        "Language inputs (IT/EN/DE) for each item"
+      ]
+    },
+    "qr_code_display": {
+      "layout": "Centered, high-contrast view for easy scanning.",
+      "elements": [
+        "Large QR Code",
+        "Instructional Text ('Scan to view today\\'s menu')"
+      ]
+    }
+  },
+  "image_urls": [
+    {
+      "category": "guest_landing_hero",
+      "url": "https://images.pexels.com/photos/31704659/pexels-photo-31704659.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+      "description": "Charming Italian seaside pizzeria with ocean views"
+    },
+    {
+      "category": "menu_category_seafood",
+      "url": "https://images.unsplash.com/photo-1595579547936-c3a0e6c171fc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA3MDB8MHwxfHNlYXJjaHwyfHxmcmVzaCUyMHNlYWZvb2QlMjBwYXN0YXxlbnwwfHx8fDE3ODA1MTEzNDl8MA&ixlib=rb-4.1.0&q=85",
+      "description": "Fresh seafood pasta"
+    },
+    {
+      "category": "admin_login_background",
+      "url": "https://images.unsplash.com/photo-1617079114138-9cf245e006c4?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NzR8MHwxfHNlYXJjaHwxfHxpdGFsaWFuJTIwY29hc3RhbCUyMHJlc3RhdXJhbnR8ZW58MHx8fHwxNzgwNTExMzQ5fDA&ixlib=rb-4.1.0&q=85",
+      "description": "Elegant wooden table near window"
+    }
+  ],
+  "testing_attributes": {
+    "convention": "data-testid",
+    "rule": "All interactive and key informational elements MUST include a testID attribute (for React Native, use testID). In web views, it maps to data-testid."
+  },
+  "instructions_to_main_agent": [
+    "Use React Native components only (View, Text, StyleSheet, ScrollView, FlatList). No HTML/Tailwind classes.",
+    "Implement multi-language support (i18n) for IT, EN, and DE.",
+    "Ensure the layout mimics a premium, coastal Mediterranean feel by strictly following the colors and typography scale.",
+    "Use 'testID' (standard for React Native) on all interactive elements. Follow role-based kebab-case naming.",
+    "For PDF generation, use a suitable React Native library (like expo-print) to generate A6 formats.",
+    "Create the QR code screen to present a static or generated QR code pointing to the guest app."
+  ]
+}
