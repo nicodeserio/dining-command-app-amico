@@ -44,6 +44,7 @@ export default function OrderScreen() {
   const [loading, setLoading] = useState(true);
   const [quantities, setQuantities] = useState<Quantities>({});
   const [secondi, setSecondi] = useState<SecondiQty>({});
+  const [variantKey, setVariantKey] = useState<string | null>(null);
   const [table, setTable] = useState("");
   const [room, setRoom] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -55,15 +56,31 @@ export default function OrderScreen() {
       try {
         const m = await api.todayMenu();
         setMenu(m);
+        // Default to first variant if menu has variants
+        if (m?.variants_mode === "mare_terra" && Array.isArray(m.variants) && m.variants.length > 0) {
+          setVariantKey(m.variants[0].key);
+        }
       } finally {
         setLoading(false);
       }
     })();
   }, []);
 
+  // When the guest switches variant, clear any selections from the other one.
+  const switchVariant = (newKey: string) => {
+    if (newKey === variantKey) return;
+    setVariantKey(newKey);
+    setQuantities((prev) => ({ ...prev, antipasto: {}, primi: {}, dolce: {} }));
+    setSecondi({});
+  };
+
   const sideOptions = useMemo(() => {
     if (!menu) return { ins: null as any, cont: null as any };
-    const c = menu.categories.find((x: any) => x.key === "contorni");
+    // Look in either the active variant or the top-level categories
+    const cats = (menu.variants_mode === "mare_terra"
+      ? (menu.variants?.find((v: any) => v.key === variantKey)?.categories ?? [])
+      : menu.categories) as any[];
+    const c = cats.find((x: any) => x.key === "contorni");
     if (!c) return { ins: null, cont: null };
     let ins: any = null;
     let cont: any = null;
@@ -73,7 +90,7 @@ export default function OrderScreen() {
       else if (!cont) cont = it;
     }
     return { ins, cont };
-  }, [menu]);
+  }, [menu, variantKey]);
 
   const changeQty = (catKey: string, itemId: string, delta: number) => {
     setQuantities((prev) => {
@@ -169,7 +186,11 @@ export default function OrderScreen() {
   const computedItems: LineItem[] = useMemo(() => {
     if (!menu) return [];
     const out: LineItem[] = [];
-    const allCats = [...menu.categories, ...(menu.kids_menu?.categories || [])];
+    // Pick the active set of categories for the day (variant or top-level).
+    const adultCats = menu.variants_mode === "mare_terra"
+      ? (menu.variants?.find((v: any) => v.key === variantKey)?.categories ?? [])
+      : menu.categories;
+    const allCats = [...adultCats, ...(menu.kids_menu?.categories || [])];
     allCats.forEach((cat: any) => {
       if (cat.key === "secondi" || cat.key === "contorni") return;
       const cQ = quantities[cat.key] || {};
@@ -186,7 +207,10 @@ export default function OrderScreen() {
         }
       });
     });
-    const secondiCat = menu.categories.find((c: any) => c.key === "secondi");
+    const secondiCat = (menu.variants_mode === "mare_terra"
+      ? (menu.variants?.find((v: any) => v.key === variantKey)?.categories ?? [])
+      : menu.categories
+    ).find((c: any) => c.key === "secondi");
     if (secondiCat) {
       for (const [itemId, splits] of Object.entries(secondi)) {
         const found = secondiCat.items.find((i: any) => i.id === itemId);
@@ -214,7 +238,7 @@ export default function OrderScreen() {
       }
     }
     return out;
-  }, [menu, quantities, secondi, sideOptions]);
+  }, [menu, quantities, secondi, sideOptions, variantKey]);
 
   const openConfirm = () => {
     setErrorMsg(null);
@@ -365,7 +389,14 @@ export default function OrderScreen() {
   };
 
   // Hide the standalone "Contorni" category — contorni are picked per-secondo.
-  const visibleCats = menu.categories.filter((c: any) => c.key !== "contorni");
+  // Variant-aware: when menu is mare/terra, use the selected variant's categories.
+  const dayCats = menu.variants_mode === "mare_terra"
+    ? (menu.variants?.find((v: any) => v.key === variantKey)?.categories ?? [])
+    : menu.categories;
+  const visibleCats = dayCats.filter((c: any) => c.key !== "contorni");
+  const activeVariant = menu.variants_mode === "mare_terra"
+    ? menu.variants?.find((v: any) => v.key === variantKey)
+    : null;
 
   // Section labels for the confirm summary. Kids items are merged into adult sections.
   const SECTION_LABEL_IT: Record<string, string> = {
@@ -412,6 +443,34 @@ export default function OrderScreen() {
               <Ionicons name="trash-outline" size={14} color={COLORS.error} />
               <Text style={styles.clearBtnTxt}>Svuota tutto</Text>
             </TouchableOpacity>
+          ) : null}
+
+          {/* Variant toggle (Mare/Terra) when the day has variants. */}
+          {menu.variants_mode === "mare_terra" && menu.variants?.length ? (
+            <View style={styles.variantToggleWrap}>
+              <Text style={styles.variantHint}>Scegli il menu</Text>
+              <View style={styles.variantToggle} testID="variant-toggle">
+                {menu.variants.map((v: any) => {
+                  const active = v.key === variantKey;
+                  return (
+                    <TouchableOpacity
+                      key={v.key}
+                      testID={`variant-${v.key}`}
+                      onPress={() => switchVariant(v.key)}
+                      style={[styles.variantTab, active && styles.variantTabActive]}
+                      activeOpacity={0.85}
+                    >
+                      <Ionicons name={v.icon === "fish" ? "fish" : "leaf"} size={18} color={active ? "#fff" : COLORS.primary} />
+                      <Text style={[styles.variantTabTxt, active && styles.variantTabTxtActive]}>{pickLocale(v.label, lang)}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+          ) : null}
+
+          {activeVariant ? (
+            <Text style={styles.variantHeading}>{pickLocale(activeVariant.label, lang)}</Text>
           ) : null}
 
           {visibleCats.map((cat: any) => (
@@ -529,6 +588,14 @@ const styles = StyleSheet.create({
   countTxt: { fontSize: 13, fontWeight: "700", color: COLORS.textMuted },
   clearBtn: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "flex-end", paddingVertical: 6, paddingHorizontal: 10, marginTop: SPACING.sm, borderRadius: RADII.full, borderWidth: 1, borderColor: COLORS.error, backgroundColor: "#fff" },
   clearBtnTxt: { color: COLORS.error, fontSize: 12, fontWeight: "700" },
+  variantToggleWrap: { marginTop: SPACING.lg, padding: SPACING.sm, backgroundColor: COLORS.primaryLight, borderRadius: RADII.lg, borderWidth: 1, borderColor: COLORS.primary },
+  variantHint: { fontSize: 11, color: COLORS.primary, fontWeight: "700", textTransform: "uppercase", letterSpacing: 1, marginBottom: 6, paddingHorizontal: 4 },
+  variantToggle: { flexDirection: "row", gap: 6 },
+  variantTab: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 12, borderRadius: RADII.md, borderWidth: 1.5, borderColor: COLORS.primary, backgroundColor: COLORS.surface },
+  variantTabActive: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  variantTabTxt: { fontSize: 14, fontWeight: "700", color: COLORS.primary },
+  variantTabTxtActive: { color: "#fff" },
+  variantHeading: { fontFamily: FONTS.heading, fontSize: 22, fontWeight: "700", color: COLORS.primary, marginTop: SPACING.lg, textAlign: "center" },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.5)", justifyContent: "flex-end" },
   modalCard: { backgroundColor: COLORS.background, borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: SPACING.lg, paddingBottom: SPACING.xl },
   modalTitle: { fontFamily: FONTS.heading, fontSize: 22, fontWeight: "700", color: COLORS.textMain },

@@ -81,52 +81,52 @@ MERCOLEDI = {
 GIOVEDI = {
     "day_of_week": 3,
     "title": L("Cena tipica Elbana", "Typical Elban dinner", "Typisches Elba-Abendessen"),
-    "categories": [
-        {"key": "antipasto", "title": L("Antipasto", "Starter", "Vorspeise"), "items": [
-            {"id": "gio-am", "name": L(
-                "MARE — Misto di mare",
-                "SEA — Mixed seafood platter",
-                "MEER — Gemischte Meeresfrüchte",
-            ), "allergens": ["P", "C", "M"]},
-            {"id": "gio-at", "name": L(
-                "TERRA — Crostone con fegatini e prosciutto",
-                "LAND — Crostone with chicken liver and ham",
-                "LAND — Crostone mit Hühnerleber und Schinken",
-            ), "allergens": ["G"]},
-        ]},
-        {"key": "primi", "title": L("Primi", "First courses", "Erste Gänge"), "items": [
-            {"id": "gio-pm", "name": L(
-                "MARE — Pennette al sugo di Ricciola",
-                "SEA — Pennette with amberjack sauce",
-                "MEER — Pennette mit Bernsteinmakrelen-Sauce",
-            ), "allergens": ["G", "P"]},
-            {"id": "gio-pt", "name": L(
-                "TERRA — Pennette alla boscaiola",
-                "LAND — Pennette boscaiola style",
-                "LAND — Pennette nach Försterart",
-            ), "allergens": ["G", "L"]},
-        ]},
-        {"key": "secondi", "title": L("Secondi", "Main courses", "Hauptgerichte"), "items": [
-            {"id": "gio-sm", "name": L(
-                "MARE — Cernia in bellavista con caponata di verdure",
-                "SEA — Grouper bellavista with vegetable caponata",
-                "MEER — Zackenbarsch in Bellavista mit Caponata",
-            ), "allergens": ["P"]},
-            {"id": "gio-st", "name": L(
-                "TERRA — Sella di vitello porchettata con patate",
-                "LAND — Porchetta-style veal saddle with potatoes",
-                "LAND — Kalbsrücken nach Porchetta-Art mit Kartoffeln",
-            ), "allergens": []},
-        ]},
-        {"key": "dolce", "title": L("Dolce o Frutta Fresca", "Dessert or Fresh Fruit", "Dessert oder frisches Obst"), "items": [
-            {"id": "gio-d1", "name": L(
-                "Torta della nonna rivisitata",
-                "Revisited grandma's cake",
-                "Großmutters Kuchen neu interpretiert",
-            ), "allergens": ["G", "L", "U", "Fg"]},
-            {"id": "gio-d2", "name": L("Frutta fresca", "Fresh fruit", "Frisches Obst"), "allergens": []},
-        ]},
+    "variants_mode": "mare_terra",
+    "variants": [
+        {
+            "key": "mare",
+            "label": L("Menu di Mare", "Sea menu", "Meeres-Menü"),
+            "icon": "fish",
+            "categories": [
+                {"key": "antipasto", "title": L("Antipasto", "Starter", "Vorspeise"), "items": [
+                    {"id": "gio-m-a1", "name": L("Misto di mare", "Mixed seafood platter", "Gemischte Meeresfrüchte"), "allergens": ["P", "C", "M"]},
+                ]},
+                {"key": "primi", "title": L("Primo", "First course", "Erster Gang"), "items": [
+                    {"id": "gio-m-p1", "name": L("Pennette al sugo di Ricciola", "Pennette with amberjack sauce", "Pennette mit Bernsteinmakrelen-Sauce"), "allergens": ["G", "P"]},
+                ]},
+                {"key": "secondi", "title": L("Secondo", "Main course", "Hauptgericht"), "items": [
+                    {"id": "gio-m-s1", "name": L("Cernia in bellavista con caponata di verdure", "Grouper bellavista with vegetable caponata", "Zackenbarsch in Bellavista mit Caponata"), "allergens": ["P"]},
+                ]},
+                {"key": "dolce", "title": L("Dolce", "Dessert", "Dessert"), "items": [
+                    {"id": "gio-m-d1", "name": L("Torta della nonna rivisitata", "Revisited grandma's cake", "Großmutters Kuchen neu interpretiert"), "allergens": ["G", "L", "U", "Fg"]},
+                    {"id": "gio-m-d2", "name": L("Frutta fresca", "Fresh fruit", "Frisches Obst"), "allergens": []},
+                ]},
+            ],
+        },
+        {
+            "key": "terra",
+            "label": L("Menu di Terra", "Land menu", "Land-Menü"),
+            "icon": "leaf",
+            "categories": [
+                {"key": "antipasto", "title": L("Antipasto", "Starter", "Vorspeise"), "items": [
+                    {"id": "gio-t-a1", "name": L("Crostone con fegatini e prosciutto", "Crostone with chicken liver and ham", "Crostone mit Hühnerleber und Schinken"), "allergens": ["G"]},
+                ]},
+                {"key": "primi", "title": L("Primo", "First course", "Erster Gang"), "items": [
+                    {"id": "gio-t-p1", "name": L("Pennette alla boscaiola", "Pennette boscaiola style", "Pennette nach Försterart"), "allergens": ["G", "L"]},
+                ]},
+                {"key": "secondi", "title": L("Secondo", "Main course", "Hauptgericht"), "items": [
+                    {"id": "gio-t-s1", "name": L("Sella di vitello porchettata con patate", "Porchetta-style veal saddle with potatoes", "Kalbsrücken nach Porchetta-Art mit Kartoffeln"), "allergens": []},
+                ]},
+                {"key": "dolce", "title": L("Dolce", "Dessert", "Dessert"), "items": [
+                    {"id": "gio-t-d1", "name": L("Torta della nonna rivisitata", "Revisited grandma's cake", "Großmutters Kuchen neu interpretiert"), "allergens": ["G", "L", "U", "Fg"]},
+                    {"id": "gio-t-d2", "name": L("Frutta fresca", "Fresh fruit", "Frisches Obst"), "allergens": []},
+                ]},
+            ],
+        },
     ],
+    # Empty top-level categories — the frontend renders `variants` instead when
+    # variants_mode is set. Kept for backwards compatibility / admin tools.
+    "categories": [],
 }
 
 
