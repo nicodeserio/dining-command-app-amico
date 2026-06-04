@@ -171,7 +171,10 @@ export default function OrderDetail() {
               <View key={k} style={{ marginBottom: SPACING.sm }}>
                 <Text style={styles.ticketCat}>{CATEGORY_LABEL[k]?.toUpperCase()}</Text>
                 {byCat[k].map((it) => (
-                  <Text key={it.item_id} style={styles.ticketItem}>• {it.name_it}</Text>
+                  <View key={it.item_id} style={styles.ticketLine}>
+                    <Text style={styles.ticketItem}>• {it.name_it}</Text>
+                    <Text style={styles.ticketQty}>× {it.quantity || 1}</Text>
+                  </View>
                 ))}
               </View>
             ) : null,
@@ -247,7 +250,9 @@ const styles = StyleSheet.create({
   ticketMeta: { fontSize: 11, color: COLORS.textMuted, marginTop: 2 },
   ticketDivider: { height: 1, backgroundColor: COLORS.border, marginVertical: SPACING.sm, borderStyle: "dashed" },
   ticketCat: { fontSize: 11, fontWeight: "800", color: COLORS.primary, letterSpacing: 1, marginBottom: 4 },
-  ticketItem: { fontSize: 14, color: COLORS.textMain, marginBottom: 2, lineHeight: 18 },
+  ticketLine: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 2 },
+  ticketItem: { fontSize: 14, color: COLORS.textMain, lineHeight: 18, flex: 1, paddingRight: 8 },
+  ticketQty: { fontSize: 14, color: COLORS.textMain, fontWeight: "700" },
   notesBox: { marginTop: SPACING.sm, padding: SPACING.sm, backgroundColor: COLORS.secondaryLight, borderRadius: RADII.md },
   sentTag: { marginTop: SPACING.sm, fontSize: 12, color: COLORS.success, fontWeight: "700" },
   emailBlock: { marginTop: SPACING.lg, padding: SPACING.md, backgroundColor: COLORS.surface, borderRadius: RADII.lg, borderWidth: 1, borderColor: COLORS.border },

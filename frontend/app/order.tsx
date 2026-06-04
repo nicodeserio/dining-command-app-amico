@@ -19,7 +19,8 @@ import { useLang } from "@/src/lang-context";
 import { COLORS, FONTS, RADII, SPACING } from "@/src/theme";
 import { AllergenBadge, Button, Field, LangSwitcher, pickLocale, useT } from "@/src/ui";
 
-type Selected = Record<string, string[]>; // category_key -> array of item ids
+// Quantities per item id, scoped by category for cleaner reads.
+type Quantities = Record<string, Record<string, number>>;
 
 export default function OrderScreen() {
   const router = useRouter();
@@ -27,7 +28,7 @@ export default function OrderScreen() {
   const tt = useT();
   const [menu, setMenu] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  const [selected, setSelected] = useState<Selected>({});
+  const [quantities, setQuantities] = useState<Quantities>({});
   const [table, setTable] = useState("");
   const [room, setRoom] = useState("");
   const [notes, setNotes] = useState("");
@@ -45,33 +46,44 @@ export default function OrderScreen() {
     })();
   }, []);
 
-  const toggle = (catKey: string, itemId: string) => {
-    setSelected((prev) => {
-      const list = prev[catKey] || [];
-      const exists = list.includes(itemId);
-      const next = exists ? list.filter((x) => x !== itemId) : [...list, itemId];
-      return { ...prev, [catKey]: next };
+  const changeQty = (catKey: string, itemId: string, delta: number) => {
+    setQuantities((prev) => {
+      const cat = { ...(prev[catKey] || {}) };
+      const next = Math.max(0, Math.min(99, (cat[itemId] || 0) + delta));
+      if (next === 0) delete cat[itemId];
+      else cat[itemId] = next;
+      return { ...prev, [catKey]: cat };
     });
   };
 
-  const totalSelected = useMemo(
-    () => Object.values(selected).reduce((acc, ar) => acc + ar.length, 0),
-    [selected],
-  );
+  const totals = useMemo(() => {
+    let dishes = 0;
+    let unique = 0;
+    Object.values(quantities).forEach((cat) => {
+      Object.values(cat).forEach((q) => {
+        dishes += q;
+        if (q > 0) unique += 1;
+      });
+    });
+    return { dishes, unique };
+  }, [quantities]);
 
   const submit = async () => {
     setErrorMsg(null);
     if (!table.trim()) return setErrorMsg(tt("please_table"));
     if (!room.trim()) return setErrorMsg(tt("please_room"));
-    if (totalSelected === 0) return setErrorMsg(tt("please_select"));
+    if (totals.dishes === 0) return setErrorMsg(tt("please_select"));
 
     setSubmitting(true);
     try {
       const items: any[] = [];
       menu.categories.forEach((cat: any) => {
-        (selected[cat.key] || []).forEach((id: string) => {
+        const cQ = quantities[cat.key] || {};
+        Object.entries(cQ).forEach(([id, qty]) => {
           const found = cat.items.find((i: any) => i.id === id);
-          if (found) items.push({ item_id: id, category_key: cat.key, name_it: found.name.it });
+          if (found && qty > 0) {
+            items.push({ item_id: id, category_key: cat.key, name_it: found.name.it, quantity: qty });
+          }
         });
       });
       const created = await api.createOrder({
@@ -108,7 +120,6 @@ export default function OrderScreen() {
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : undefined}
-        keyboardVerticalOffset={Platform.OS === "ios" ? 0 : 0}
       >
         <ScrollView contentContainerStyle={{ paddingHorizontal: SPACING.lg, paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
           <View style={styles.tableRow}>
@@ -145,19 +156,15 @@ export default function OrderScreen() {
             <View key={cat.key} style={styles.catBlock}>
               <Text style={styles.catTitle}>{pickLocale(cat.title, lang)}</Text>
               {cat.items.map((it: any) => {
-                const isOn = (selected[cat.key] || []).includes(it.id);
+                const qty = quantities[cat.key]?.[it.id] || 0;
+                const isOn = qty > 0;
                 return (
-                  <TouchableOpacity
+                  <View
                     key={it.id}
-                    testID={`select-${it.id}`}
-                    onPress={() => toggle(cat.key, it.id)}
                     style={[styles.item, isOn && styles.itemOn]}
-                    activeOpacity={0.85}
+                    testID={`dish-${it.id}`}
                   >
-                    <View style={[styles.checkbox, isOn && styles.checkboxOn]}>
-                      {isOn ? <Ionicons name="checkmark" size={16} color="#fff" /> : null}
-                    </View>
-                    <View style={{ flex: 1 }}>
+                    <View style={{ flex: 1, paddingRight: SPACING.sm }}>
                       <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
                       {it.allergens?.length ? (
                         <View style={styles.allergRow}>
@@ -165,7 +172,27 @@ export default function OrderScreen() {
                         </View>
                       ) : null}
                     </View>
-                  </TouchableOpacity>
+                    <View style={styles.qtyControls}>
+                      <TouchableOpacity
+                        testID={`qty-minus-${it.id}`}
+                        onPress={() => changeQty(cat.key, it.id, -1)}
+                        disabled={qty === 0}
+                        style={[styles.qtyBtn, qty === 0 && styles.qtyBtnDisabled]}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="remove" size={18} color={qty === 0 ? COLORS.textMuted : COLORS.primary} />
+                      </TouchableOpacity>
+                      <Text style={[styles.qtyValue, isOn && styles.qtyValueOn]} testID={`qty-value-${it.id}`}>{qty}</Text>
+                      <TouchableOpacity
+                        testID={`qty-plus-${it.id}`}
+                        onPress={() => changeQty(cat.key, it.id, +1)}
+                        style={styles.qtyBtn}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="add" size={18} color={COLORS.primary} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
                 );
               })}
             </View>
@@ -187,7 +214,9 @@ export default function OrderScreen() {
 
         <SafeAreaView edges={["bottom"]} style={styles.submitWrap}>
           <View style={styles.submitInner}>
-            <Text style={styles.countTxt} testID="selected-count">{totalSelected} {totalSelected === 1 ? "piatto" : "piatti"}</Text>
+            <Text style={styles.countTxt} testID="selected-count">
+              {totals.dishes} {totals.dishes === 1 ? "piatto" : "piatti"}
+            </Text>
             <View style={{ flex: 1, marginLeft: SPACING.md }}>
               <Button
                 testID="submit-order-btn"
@@ -239,7 +268,7 @@ const styles = StyleSheet.create({
   },
   item: {
     flexDirection: "row",
-    alignItems: "flex-start",
+    alignItems: "center",
     backgroundColor: COLORS.surface,
     borderRadius: RADII.md,
     borderWidth: 1,
@@ -248,13 +277,32 @@ const styles = StyleSheet.create({
     marginBottom: SPACING.sm,
   },
   itemOn: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryLight },
-  checkbox: {
-    width: 22, height: 22, borderRadius: 6, borderWidth: 2, borderColor: COLORS.primary,
-    alignItems: "center", justifyContent: "center", marginRight: SPACING.md, marginTop: 2,
-  },
-  checkboxOn: { backgroundColor: COLORS.primary },
   itemTitle: { fontSize: 15, color: COLORS.textMain, fontWeight: "500" },
   allergRow: { flexDirection: "row", flexWrap: "wrap", marginTop: 4 },
+  qtyControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  qtyBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 1.5,
+    borderColor: COLORS.primary,
+    backgroundColor: COLORS.surface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  qtyBtnDisabled: { borderColor: COLORS.border, backgroundColor: COLORS.background },
+  qtyValue: {
+    minWidth: 22,
+    textAlign: "center",
+    fontWeight: "700",
+    fontSize: 16,
+    color: COLORS.textMuted,
+  },
+  qtyValueOn: { color: COLORS.primary, fontSize: 18 },
   err: { color: COLORS.error, marginTop: SPACING.sm, textAlign: "center", fontWeight: "600" },
   submitWrap: {
     position: "absolute", left: 0, right: 0, bottom: 0,

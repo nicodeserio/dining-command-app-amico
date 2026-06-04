@@ -132,6 +132,7 @@ class SelectedItem(BaseModel):
     item_id: str
     category_key: str
     name_it: str
+    quantity: int = Field(default=1, ge=1, le=99)
 
 
 class OrderCreate(BaseModel):
@@ -397,10 +398,14 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
         c.setFont("Helvetica", 9)
         for it in items_by_cat[key]:
             name = it.get("name_it", "")
-            # wrap simple
-            max_chars = 42
-            line = "• " + (name if len(name) <= max_chars else name[: max_chars - 1] + "…")
-            c.drawString(margin + 1 * mm, y, line)
+            qty = int(it.get("quantity", 1) or 1)
+            max_chars = 38
+            short = name if len(name) <= max_chars else name[: max_chars - 1] + "…"
+            # Quantity badge on the right, name on the left
+            c.drawString(margin + 1 * mm, y, f"• {short}")
+            c.setFont("Helvetica-Bold", 9)
+            c.drawRightString(width - margin, y, f"× {qty}")
+            c.setFont("Helvetica", 9)
             y -= 4 * mm
             if y < margin + 20 * mm:
                 c.showPage()
