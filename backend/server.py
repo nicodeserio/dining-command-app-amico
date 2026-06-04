@@ -434,6 +434,59 @@ async def list_orders(
     return {"orders": items, "count": len(items)}
 
 
+@api.get("/orders/summary/{date}")
+async def orders_summary(date: str, _=Depends(get_current_admin)) -> dict:
+    """Aggregated totals for a given date (YYYY-MM-DD). Kids items are merged
+    into adult sections so totals match the printed docket layout."""
+    cursor = db.orders.find({"created_at": {"$regex": f"^{date}"}}, {"_id": 0})
+    orders = await cursor.to_list(length=10000)
+
+    kids_to_adult = {"kids_primi": "primi", "kids_secondi": "secondi", "kids_freddi": "secondi"}
+    sec_labels = {"antipasto": "Antipasto", "primi": "Primi", "secondi": "Secondi", "dolce": "Dolce"}
+    sec_order = ["antipasto", "primi", "secondi", "dolce"]
+
+    sections: dict = {k: {} for k in sec_order}
+    total_orders = len(orders)
+    total_dishes = 0
+    sides_total = {"INS": 0, "CONT": 0}
+
+    for o in orders:
+        for it in o.get("items", []):
+            cat = it.get("category_key", "")
+            cat = kids_to_adult.get(cat, cat)
+            if cat not in sections:
+                continue
+            is_kid = (it.get("category_key") or "").startswith("kids_")
+            name = (it.get("name_it") if is_kid else (it.get("short_it") or it.get("name_it"))) or it.get("name_it", "")
+            qv = int(it.get("quantity", 1) or 1)
+            row = sections[cat].setdefault(name, {"qty": 0, "ins": 0, "cont": 0})
+            row["qty"] += qv
+            if it.get("side") == "INS":
+                row["ins"] += qv
+                sides_total["INS"] += qv
+            elif it.get("side") == "CONT":
+                row["cont"] += qv
+                sides_total["CONT"] += qv
+            total_dishes += qv
+
+    out_sections = []
+    for key in sec_order:
+        rows = []
+        for name, vals in sections[key].items():
+            rows.append({"name": name, "quantity": vals["qty"], "ins": vals["ins"], "cont": vals["cont"]})
+        rows.sort(key=lambda r: (-r["quantity"], r["name"]))
+        if rows:
+            out_sections.append({"key": key, "label": sec_labels[key], "items": rows})
+
+    return {
+        "date": date,
+        "total_orders": total_orders,
+        "total_dishes": total_dishes,
+        "sides_total": sides_total,
+        "sections": out_sections,
+    }
+
+
 @api.get("/orders/{order_id}")
 async def get_order(order_id: str, _=Depends(get_current_admin)) -> dict:
     order = await db.orders.find_one({"id": order_id}, {"_id": 0})

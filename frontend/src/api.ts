@@ -77,6 +77,8 @@ export const api = {
   updateSettings: (p: any) => request<any>("/admin/settings", { method: "PUT", body: p, auth: true }),
   updateMenu: (day: number, payload: any) =>
     request<any>(`/admin/menus/${day}`, { method: "PUT", body: payload, auth: true }),
+  dailySummary: (date: string) =>
+    request<any>(`/orders/summary/${date}`, { auth: true }),
 };
 
 export function pdfUrl(orderId: string, token: string): string {
