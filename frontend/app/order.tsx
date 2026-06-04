@@ -46,10 +46,8 @@ export default function OrderScreen() {
   const [loading, setLoading] = useState(true);
   const [quantities, setQuantities] = useState<Quantities>({});
   const [secondi, setSecondi] = useState<SecondiQty>({});
-  const [variantKey, setVariantKey] = useState<string | null>(null);
-  // For mare/terra days: how many "full menu" of each variant the room ordered.
-  // Only one variant key is non-zero at a time (radio behaviour).
-  const [variantCount, setVariantCount] = useState<number>(0);
+  // For mare/terra days: independent count per variant key (Mare AND Terra together allowed)
+  const [variantCounts, setVariantCounts] = useState<Record<string, number>>({});
   const [table, setTable] = useState("");
   const [room, setRoom] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -62,9 +60,11 @@ export default function OrderScreen() {
       try {
         const m = previewDay != null ? await api.getMenuByDay(previewDay) : await api.todayMenu();
         setMenu(m);
-        // Default to first variant if menu has variants
+        // Initialise counts to 0 for each variant (no default selection now)
         if (m?.variants_mode === "mare_terra" && Array.isArray(m.variants) && m.variants.length > 0) {
-          setVariantKey(m.variants[0].key);
+          const init: Record<string, number> = {};
+          m.variants.forEach((v: any) => { init[v.key] = 0; });
+          setVariantCounts(init);
         }
       } finally {
         setLoading(false);
@@ -72,19 +72,21 @@ export default function OrderScreen() {
     })();
   }, [previewDay]);
 
-  // When the guest switches variant, clear count.
-  const switchVariant = (newKey: string) => {
-    if (newKey === variantKey) return;
-    setVariantKey(newKey);
-    setVariantCount(0);
+  // Adjust how many of a given variant (e.g. "mare" / "terra") have been ordered.
+  const changeVariantCount = (key: string, delta: number) => {
+    setVariantCounts((prev) => {
+      const next = { ...prev };
+      next[key] = Math.max(0, Math.min(20, (prev[key] || 0) + delta));
+      return next;
+    });
   };
 
+  // sideOptions: in Mare/Terra mode the contorni are baked into each variant,
+  // so we don't need the INS/CONT split. Use top-level categories for normal days.
   const sideOptions = useMemo(() => {
     if (!menu) return { ins: null as any, cont: null as any };
-    // Look in either the active variant or the top-level categories
-    const cats = (menu.variants_mode === "mare_terra"
-      ? (menu.variants?.find((v: any) => v.key === variantKey)?.categories ?? [])
-      : menu.categories) as any[];
+    if (menu.variants_mode === "mare_terra") return { ins: null, cont: null };
+    const cats = (menu.categories || []) as any[];
     const c = cats.find((x: any) => x.key === "contorni");
     if (!c) return { ins: null, cont: null };
     let ins: any = null;
@@ -95,7 +97,7 @@ export default function OrderScreen() {
       else if (!cont) cont = it;
     }
     return { ins, cont };
-  }, [menu, variantKey]);
+  }, [menu]);
 
   const changeQty = (catKey: string, itemId: string, delta: number) => {
     setQuantities((prev) => {
@@ -175,7 +177,11 @@ export default function OrderScreen() {
   const clearAll = () => {
     setQuantities({});
     setSecondi({});
-    setVariantCount(0);
+    setVariantCounts((prev) => {
+      const next: Record<string, number> = {};
+      Object.keys(prev).forEach((k) => { next[k] = 0; });
+      return next;
+    });
   };
 
   const totals = useMemo(() => {
@@ -185,24 +191,24 @@ export default function OrderScreen() {
       Object.values(m).forEach((q) => { dishes += q; });
     });
     Object.values(secondi).forEach((v) => { dishes += v.INS + v.CONT + v.NONE; });
-    // For mare/terra menus, count each full variant menu as a single "set"
-    // for the dish counter (so the guest sees "3 menu").
+    // For mare/terra menus, sum across both variants (Mare + Terra)
     if (menu?.variants_mode === "mare_terra") {
-      dishes += variantCount;
+      dishes += Object.values(variantCounts).reduce((s, n) => s + (n || 0), 0);
     }
     return { dishes };
-  }, [quantities, secondi, menu, variantCount]);
+  }, [quantities, secondi, menu, variantCounts]);
 
   // Build the items array for submit AND for the confirm summary screen.
   const computedItems: LineItem[] = useMemo(() => {
     if (!menu) return [];
     const out: LineItem[] = [];
     const isMareTerra = menu.variants_mode === "mare_terra";
-    // For mare/terra: emit one line per category of the chosen variant
-    // with quantity = variantCount.
+    // For mare/terra: emit one line per category of EACH chosen variant
+    // with quantity = variantCounts[variant.key]. Both can be > 0 in the same order.
     if (isMareTerra) {
-      const v = menu.variants?.find((x: any) => x.key === variantKey);
-      if (v && variantCount > 0) {
+      for (const v of (menu.variants || [])) {
+        const qty = variantCounts[v.key] || 0;
+        if (qty <= 0) continue;
         for (const cat of v.categories) {
           for (const it of cat.items) {
             out.push({
@@ -210,7 +216,7 @@ export default function OrderScreen() {
               category_key: cat.key,
               name_it: it.name.it,
               short_it: it.name.it,
-              quantity: variantCount,
+              quantity: qty,
             });
           }
         }
@@ -280,7 +286,7 @@ export default function OrderScreen() {
       }
     }
     return out;
-  }, [menu, quantities, secondi, sideOptions, variantKey, variantCount]);
+  }, [menu, quantities, secondi, sideOptions, variantCounts]);
 
   const openConfirm = () => {
     setErrorMsg(null);
@@ -511,25 +517,21 @@ export default function OrderScreen() {
             </TouchableOpacity>
           ) : null}
 
-          {/* Mare/Terra day: two big cards, one radio choice, +/- to set how many */}
+          {/* Mare/Terra day: two cards, independent +/- counters. Both can be used in the same order. */}
           {isMareTerra && menu.variants?.length ? (
             <View style={{ marginTop: SPACING.lg }}>
-              <Text style={styles.variantHint}>Scegli un menu (uno solo)</Text>
+              <Text style={styles.variantHint}>Scegli quanti menu Mare e/o Terra</Text>
               {menu.variants.map((v: any) => {
-                const active = v.key === variantKey;
+                const count = variantCounts[v.key] || 0;
+                const active = count > 0;
                 return (
-                  <TouchableOpacity
+                  <View
                     key={v.key}
                     testID={`variant-${v.key}`}
-                    onPress={() => switchVariant(v.key)}
-                    activeOpacity={0.9}
                     style={[styles.variantCard, active && styles.variantCardActive]}
                   >
                     <View style={styles.variantCardHead}>
-                      <View style={[styles.radio, active && styles.radioOn]}>
-                        {active ? <View style={styles.radioDot} /> : null}
-                      </View>
-                      <Ionicons name={v.icon === "fish" ? "fish" : "leaf"} size={22} color={active ? COLORS.primary : COLORS.textMuted} />
+                      <Ionicons name={v.icon === "fish" ? "fish" : "leaf"} size={24} color={active ? COLORS.primary : COLORS.textMuted} />
                       <Text style={[styles.variantCardTitle, active && { color: COLORS.primary }]}>{pickLocale(v.label, lang)}</Text>
                     </View>
                     <View style={{ marginTop: SPACING.sm }}>
@@ -542,30 +544,28 @@ export default function OrderScreen() {
                         </View>
                       ))}
                     </View>
-                    {active ? (
-                      <View style={styles.variantQtyRow}>
-                        <Text style={styles.variantQtyLabel}>Quanti menu?</Text>
-                        <View style={styles.qtyControls}>
-                          <TouchableOpacity
-                            testID={`variant-qty-minus`}
-                            onPress={() => setVariantCount((n) => Math.max(0, n - 1))}
-                            disabled={variantCount === 0}
-                            style={[styles.qtyBtn, variantCount === 0 && styles.qtyBtnDisabled]}
-                          >
-                            <Ionicons name="remove" size={18} color={variantCount === 0 ? COLORS.textMuted : COLORS.primary} />
-                          </TouchableOpacity>
-                          <Text style={[styles.qtyValue, variantCount > 0 && styles.qtyValueOn]} testID="variant-qty-value">{variantCount}</Text>
-                          <TouchableOpacity
-                            testID={`variant-qty-plus`}
-                            onPress={() => setVariantCount((n) => Math.min(20, n + 1))}
-                            style={styles.qtyBtn}
-                          >
-                            <Ionicons name="add" size={18} color={COLORS.primary} />
-                          </TouchableOpacity>
-                        </View>
+                    <View style={styles.variantQtyRow}>
+                      <Text style={styles.variantQtyLabel}>Quanti menu?</Text>
+                      <View style={styles.qtyControls}>
+                        <TouchableOpacity
+                          testID={`variant-qty-minus-${v.key}`}
+                          onPress={() => changeVariantCount(v.key, -1)}
+                          disabled={count === 0}
+                          style={[styles.qtyBtn, count === 0 && styles.qtyBtnDisabled]}
+                        >
+                          <Ionicons name="remove" size={18} color={count === 0 ? COLORS.textMuted : COLORS.primary} />
+                        </TouchableOpacity>
+                        <Text style={[styles.qtyValue, count > 0 && styles.qtyValueOn]} testID={`variant-qty-value-${v.key}`}>{count}</Text>
+                        <TouchableOpacity
+                          testID={`variant-qty-plus-${v.key}`}
+                          onPress={() => changeVariantCount(v.key, 1)}
+                          style={styles.qtyBtn}
+                        >
+                          <Ionicons name="add" size={18} color={COLORS.primary} />
+                        </TouchableOpacity>
                       </View>
-                    ) : null}
-                  </TouchableOpacity>
+                    </View>
+                  </View>
                 );
               })}
             </View>
