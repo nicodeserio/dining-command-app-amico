@@ -140,7 +140,7 @@ class SelectedItem(BaseModel):
 
 
 class OrderCreate(BaseModel):
-    table_number: str
+    table_number: str = ""
     room_number: str
     notes: Optional[str] = None
     items: List[SelectedItem]
@@ -393,6 +393,8 @@ async def update_menu(day: int, body: MenuUpdate, _=Depends(get_current_admin)) 
 # ---------- Orders ----------
 @api.post("/orders")
 async def create_order(body: OrderCreate) -> dict:
+    if not (body.room_number or "").strip():
+        raise HTTPException(status_code=400, detail="Numero camera obbligatorio")
     dow = _today_dow()
     menu = await db.menus.find_one({"day_of_week": dow}, {"_id": 0})
     menu_title_it = menu["title"]["it"] if menu else "Menu"
@@ -459,31 +461,32 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
     table = str(order.get("table_number", "") or "")
 
     c.setFont("Helvetica-Bold", 16)
-    header_left = f"{day_label} – CAMERA"
+    header_left = f"{day_label} – TAVOLO"
     c.drawString(left, y, header_left)
-    # Room number aligned to right of header
+    # Table number aligned to right of header (may be empty)
     c.setFont("Helvetica-Bold", 16)
-    c.drawRightString(right, y, room)
+    c.drawRightString(right, y, table or "—")
     y -= 8 * mm
 
-    # Group items by category
+    # Group items by category; merge kids_* into the corresponding adult buckets
+    # for the printed docket: kids_primi -> primi, kids_secondi/kids_freddi -> secondi.
     items_by_cat: dict = {}
+    KIDS_TO_ADULT = {
+        "kids_primi": "primi",
+        "kids_secondi": "secondi",
+        "kids_freddi": "secondi",
+    }
     for it in order.get("items", []):
-        items_by_cat.setdefault(it["category_key"], []).append(it)
+        key = KIDS_TO_ADULT.get(it["category_key"], it["category_key"])
+        items_by_cat.setdefault(key, []).append(it)
 
     section_labels = {
         "antipasto": "Antipasto",
         "primi": "Primi",
         "secondi": "Secondi",
         "dolce": "Dolce",
-        "kids_primi": "Bambini Primi",
-        "kids_secondi": "Bambini Secondi",
-        "kids_freddi": "Bambini Freddi",
     }
-    section_order = [
-        "antipasto", "primi", "secondi", "dolce",
-        "kids_primi", "kids_secondi", "kids_freddi",
-    ]
+    section_order = ["antipasto", "primi", "secondi", "dolce"]
 
     def item_line(label: str, qty: int, side: Optional[str]):
         suffix = ""
@@ -496,10 +499,7 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
     def draw_section(key: str):
         nonlocal y
         items = items_by_cat.get(key) or []
-        # Always draw section header for the day's standard sections (matches the blocchetto).
-        # For kids/optional sections, only when items present.
-        is_optional = key.startswith("kids_")
-        if is_optional and not items:
+        if not items:
             return
         c.setFont("Helvetica-Bold", 11)
         c.drawString(left, y, section_labels[key])
@@ -517,9 +517,9 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
     for s in section_order:
         draw_section(s)
 
-    # Footer: small table & order id
+    # Footer: CAMERA + hotel + short order id
     c.setFont("Helvetica-Oblique", 6.5)
-    c.drawString(left, 6 * mm, f"Tavolo {table}   ·   {hotel_name}   ·   #{order['id'][:8].upper()}")
+    c.drawString(left, 6 * mm, f"CAMERA {room}   ·   {hotel_name}   ·   #{order['id'][:8].upper()}")
 
     c.showPage()
     c.save()

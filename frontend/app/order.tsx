@@ -218,7 +218,6 @@ export default function OrderScreen() {
 
   const openConfirm = () => {
     setErrorMsg(null);
-    if (!table.trim()) return setErrorMsg(tt("please_table"));
     if (!room.trim()) return setErrorMsg(tt("please_room"));
     if (totals.dishes === 0) return setErrorMsg(tt("please_select"));
     setConfirmOpen(true);
@@ -368,17 +367,19 @@ export default function OrderScreen() {
   // Hide the standalone "Contorni" category — contorni are picked per-secondo.
   const visibleCats = menu.categories.filter((c: any) => c.key !== "contorni");
 
-  // Section labels for the confirm summary.
+  // Section labels for the confirm summary. Kids items are merged into adult sections.
   const SECTION_LABEL_IT: Record<string, string> = {
     antipasto: "Antipasto",
     primi: "Primi",
     secondi: "Secondi",
     dolce: "Dolce",
-    kids_primi: "Bambini · Primi",
-    kids_secondi: "Bambini · Secondi",
-    kids_freddi: "Bambini · Piatti Freddi",
   };
-  const SECTION_ORDER = ["antipasto", "primi", "secondi", "dolce", "kids_primi", "kids_secondi", "kids_freddi"];
+  const SECTION_ORDER = ["antipasto", "primi", "secondi", "dolce"];
+  const KIDS_TO_ADULT: Record<string, string> = {
+    kids_primi: "primi",
+    kids_secondi: "secondi",
+    kids_freddi: "secondi",
+  };
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.root}>
@@ -394,14 +395,14 @@ export default function OrderScreen() {
         <ScrollView contentContainerStyle={{ paddingHorizontal: SPACING.lg, paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
           <View style={styles.tableRow}>
             <View style={{ flex: 1 }}>
-              <Field label={tt("table_number")} required>
-                <TextInput testID="input-table" style={styles.input} value={table} onChangeText={setTable} keyboardType="number-pad" placeholder="12" placeholderTextColor={COLORS.textMuted} />
+              <Field label={tt("room_number")} required>
+                <TextInput testID="input-room" style={styles.input} value={room} onChangeText={setRoom} placeholder="204" placeholderTextColor={COLORS.textMuted} />
               </Field>
             </View>
             <View style={{ width: SPACING.md }} />
             <View style={{ flex: 1 }}>
-              <Field label={tt("room_number")} required>
-                <TextInput testID="input-room" style={styles.input} value={room} onChangeText={setRoom} placeholder="204" placeholderTextColor={COLORS.textMuted} />
+              <Field label={`${tt("table_number")} (opz.)`}>
+                <TextInput testID="input-table" style={styles.input} value={table} onChangeText={setTable} keyboardType="number-pad" placeholder="—" placeholderTextColor={COLORS.textMuted} />
               </Field>
             </View>
           </View>
@@ -453,10 +454,13 @@ export default function OrderScreen() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard} testID="confirm-summary">
             <Text style={styles.modalTitle}>Conferma comanda</Text>
-            <Text style={styles.modalSub}>Tavolo {table} · Camera {room}</Text>
+            <Text style={styles.modalSub}>Camera {room}{table ? ` · Tavolo ${table}` : ""}</Text>
             <ScrollView style={{ maxHeight: 380, marginTop: SPACING.md }} contentContainerStyle={{ paddingBottom: SPACING.md }}>
               {SECTION_ORDER.map((sec) => {
-                const lines = computedItems.filter((i) => i.category_key === sec);
+                const lines = computedItems.filter((i) => {
+                  const target = KIDS_TO_ADULT[i.category_key] ?? i.category_key;
+                  return target === sec;
+                });
                 if (lines.length === 0) return null;
                 return (
                   <View key={sec} style={{ marginBottom: SPACING.sm }}>
