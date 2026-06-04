@@ -98,23 +98,54 @@ export default function OrderScreen() {
     });
   };
 
-  // +/- on the dish title row: adds to NONE ("senza contorno") by default.
-  // The guest then explicitly moves portions to INS or CONT if they want a side.
+  // Total count of a secondo. Sub-buckets INS/CONT count "with side"; the
+  // remainder (total - INS - CONT) is implicitly "senza contorno".
   const changeSecondoTotal = (itemId: string, delta: number) => {
     setSecondi((prev) => {
       const cur = prev[itemId] || { INS: 0, CONT: 0, NONE: 0 };
-      const next = { ...cur };
-      if (delta > 0) {
-        next.NONE = Math.min(99, next.NONE + 1);
-      } else {
-        if (next.NONE > 0) next.NONE -= 1;
-        else if (next.CONT > 0) next.CONT -= 1;
-        else if (next.INS > 0) next.INS -= 1;
-      }
-      if (next.INS === 0 && next.CONT === 0 && next.NONE === 0) {
+      const total = cur.INS + cur.CONT + cur.NONE;
+      const newTotal = Math.max(0, Math.min(99, total + delta));
+      if (newTotal === 0) {
         const { [itemId]: _drop, ...rest } = prev;
         return rest;
       }
+      // Adjust NONE so that INS+CONT+NONE = newTotal. INS and CONT only move
+      // explicitly via the dedicated +/− buttons below.
+      let none = newTotal - cur.INS - cur.CONT;
+      if (none < 0) {
+        // Should not normally happen because we cap INS/CONT by total below,
+        // but guard against it by clamping CONT then INS.
+        let cont = cur.CONT;
+        let ins = cur.INS;
+        let extra = -none;
+        const removeCont = Math.min(cont, extra);
+        cont -= removeCont;
+        extra -= removeCont;
+        ins = Math.max(0, ins - extra);
+        return { ...prev, [itemId]: { INS: ins, CONT: cont, NONE: 0 } };
+      }
+      return { ...prev, [itemId]: { INS: cur.INS, CONT: cur.CONT, NONE: none } };
+    });
+  };
+
+  // Side counter: bump INS or CONT by ±1, but never exceed the secondo total
+  // and never go below 0. NONE auto-adjusts so total stays the same.
+  const bumpSide = (itemId: string, variant: "INS" | "CONT", delta: number) => {
+    setSecondi((prev) => {
+      const cur = prev[itemId];
+      if (!cur) return prev; // can't add a side before adding the secondo
+      const total = cur.INS + cur.CONT + cur.NONE;
+      const next = { ...cur };
+      if (delta > 0) {
+        if (next.NONE === 0) return prev; // no implicit "no side" portion left to convert
+        next[variant] += 1;
+        next.NONE -= 1;
+      } else {
+        if (next[variant] === 0) return prev;
+        next[variant] -= 1;
+        next.NONE += 1;
+      }
+      void total;
       return { ...prev, [itemId]: next };
     });
   };
@@ -255,22 +286,21 @@ export default function OrderScreen() {
           </View>
           {isOn ? (
             <View style={{ marginTop: SPACING.sm }}>
-              {(["INS", "CONT", "NONE"] as const).map((variant) => {
+              {(["INS", "CONT"] as const).map((variant) => {
                 if (variant === "INS" && !sideOptions.ins) return null;
                 if (variant === "CONT" && !sideOptions.cont) return null;
                 const label = variant === "INS"
-                  ? `con ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
-                  : variant === "CONT"
-                    ? `con ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`
-                    : (lang === "it" ? "senza contorno" : lang === "en" ? "no side" : "ohne Beilage");
+                  ? `+ ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
+                  : `+ ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`;
                 const q = splits[variant];
+                const canAdd = splits.NONE > 0;
                 return (
                   <View key={variant} style={styles.variantRow} testID={`secondo-${it.id}-${variant}`}>
                     <Text style={styles.variantLabel}>{label}</Text>
                     <View style={styles.qtyControls}>
                       <TouchableOpacity
                         testID={`qty-minus-${it.id}-${variant}`}
-                        onPress={() => changeSecondoQty(it.id, variant, -1)}
+                        onPress={() => bumpSide(it.id, variant, -1)}
                         disabled={q === 0}
                         style={[styles.qtyBtnSmall, q === 0 && styles.qtyBtnDisabled]}
                         activeOpacity={0.7}
@@ -280,11 +310,12 @@ export default function OrderScreen() {
                       <Text style={[styles.qtyValueSmall, q > 0 && styles.qtyValueOn]} testID={`qty-value-${it.id}-${variant}`}>{q}</Text>
                       <TouchableOpacity
                         testID={`qty-plus-${it.id}-${variant}`}
-                        onPress={() => changeSecondoQty(it.id, variant, +1)}
-                        style={styles.qtyBtnSmall}
+                        onPress={() => bumpSide(it.id, variant, +1)}
+                        disabled={!canAdd}
+                        style={[styles.qtyBtnSmall, !canAdd && styles.qtyBtnDisabled]}
                         activeOpacity={0.7}
                       >
-                        <Ionicons name="add" size={14} color={COLORS.primary} />
+                        <Ionicons name="add" size={14} color={!canAdd ? COLORS.textMuted : COLORS.primary} />
                       </TouchableOpacity>
                     </View>
                   </View>
