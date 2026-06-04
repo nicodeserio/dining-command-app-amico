@@ -27,7 +27,6 @@ const CATEGORY_LABEL: Record<string, string> = {
   antipasto: "Antipasto",
   primi: "Primi",
   secondi: "Secondi",
-  contorni: "Contorni",
   dolce: "Dolce",
   kids_primi: "Bambini · Primi",
   kids_secondi: "Bambini · Secondi",
