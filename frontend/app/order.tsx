@@ -98,9 +98,8 @@ export default function OrderScreen() {
     });
   };
 
-  // +/- on the dish title row: adds to NONE (default) or removes from the
-  // first non-empty bucket in order NONE -> CONT -> INS so the user keeps
-  // their already-assigned contorni untouched until last.
+  // +/- on the dish title row: adds to NONE ("senza contorno") by default.
+  // The guest then explicitly moves portions to INS or CONT if they want a side.
   const changeSecondoTotal = (itemId: string, delta: number) => {
     setSecondi((prev) => {
       const cur = prev[itemId] || { INS: 0, CONT: 0, NONE: 0 };
