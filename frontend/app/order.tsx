@@ -54,6 +54,7 @@ export default function OrderScreen() {
   const [room, setRoom] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [alertVisible, setAlertVisible] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
 
   useEffect(() => {
@@ -283,9 +284,21 @@ export default function OrderScreen() {
 
   const openConfirm = () => {
     setErrorMsg(null);
-    if (previewDay != null) return setErrorMsg("Modalità anteprima: invio disabilitato");
-    if (!room.trim()) return setErrorMsg(tt("please_room"));
-    if (totals.dishes === 0) return setErrorMsg(tt("please_select"));
+    if (previewDay != null) {
+      setErrorMsg("Modalità anteprima: invio disabilitato");
+      setAlertVisible(true);
+      return;
+    }
+    if (!room.trim()) {
+      setErrorMsg(tt("please_room"));
+      setAlertVisible(true);
+      return;
+    }
+    if (totals.dishes === 0) {
+      setErrorMsg(tt("please_select"));
+      setAlertVisible(true);
+      return;
+    }
     setConfirmOpen(true);
   };
 
@@ -472,7 +485,15 @@ export default function OrderScreen() {
           <View style={styles.tableRow}>
             <View style={{ flex: 1 }}>
               <Field label={tt("room_number")} required>
-                <TextInput testID="input-room" style={styles.input} value={room} onChangeText={setRoom} placeholder="204" placeholderTextColor={COLORS.textMuted} />
+                <TextInput
+                  testID="input-room"
+                  style={[styles.input, styles.inputHighlight, !!errorMsg && !room.trim() && styles.inputError]}
+                  value={room}
+                  onChangeText={(v) => { setRoom(v); if (errorMsg) setErrorMsg(null); }}
+                  placeholder="es. 204"
+                  placeholderTextColor="#8a7a3d"
+                  keyboardType="number-pad"
+                />
               </Field>
             </View>
             <View style={{ width: SPACING.md }} />
@@ -572,7 +593,7 @@ export default function OrderScreen() {
             </View>
           ) : null}
 
-          {errorMsg ? <Text style={styles.err}>{errorMsg}</Text> : null}
+          {errorMsg && !alertVisible ? <Text style={styles.err}>{errorMsg}</Text> : null}
         </ScrollView>
 
         <SafeAreaView edges={["bottom"]} style={styles.submitWrap}>
@@ -584,6 +605,31 @@ export default function OrderScreen() {
           </View>
         </SafeAreaView>
       </KeyboardAvoidingView>
+
+      {/* Alert modal — visible when a validation error happens */}
+      <Modal visible={alertVisible} animationType="fade" transparent onRequestClose={() => setAlertVisible(false)}>
+        <View style={styles.alertOverlay}>
+          <View style={styles.alertCard} testID="alert-modal">
+            <View style={styles.alertIconWrap}>
+              <Ionicons name="alert" size={36} color="#fff" />
+            </View>
+            <Text style={styles.alertTitle}>Attenzione</Text>
+            <Text style={styles.alertMsg}>{errorMsg}</Text>
+            <TouchableOpacity
+              testID="alert-ok-btn"
+              onPress={() => {
+                setAlertVisible(false);
+                // Auto focus dell'input camera se il problema è quello
+                // (lo lasciamo passivo: il bordo rosso resta visibile finché non scrive)
+              }}
+              style={styles.alertBtn}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.alertBtnTxt}>Ho capito</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Confirm summary modal */}
       <Modal visible={confirmOpen} animationType="slide" transparent onRequestClose={() => setConfirmOpen(false)}>
@@ -636,6 +682,8 @@ const styles = StyleSheet.create({
   headerTitle: { flex: 1, fontFamily: FONTS.heading, fontSize: 20, fontWeight: "700", color: COLORS.textMain },
   tableRow: { flexDirection: "row", paddingTop: SPACING.md },
   input: { backgroundColor: COLORS.surface, borderRadius: RADII.md, borderWidth: 1, borderColor: COLORS.border, paddingHorizontal: SPACING.md, paddingVertical: 12, fontSize: 15, color: COLORS.textMain },
+  inputHighlight: { backgroundColor: "#FFF7C2", borderColor: "#E5C24A", borderWidth: 2, fontWeight: "700", fontSize: 17 },
+  inputError: { borderColor: COLORS.error, backgroundColor: "#FFE6E6" },
   catBlock: { marginTop: SPACING.lg },
   catTitle: { fontFamily: FONTS.heading, fontSize: 20, fontWeight: "700", color: COLORS.primary, marginBottom: SPACING.sm },
   item: { backgroundColor: COLORS.surface, borderRadius: RADII.md, borderWidth: 1, borderColor: COLORS.border, padding: SPACING.md, marginBottom: SPACING.sm },
@@ -689,4 +737,11 @@ const styles = StyleSheet.create({
   previewBannerTxt: { color: "#fff", fontSize: 11, fontWeight: "800", letterSpacing: 1, flex: 1, textAlign: "center" },
   previewBannerBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: "#fff" },
   previewBannerBtnTxt: { color: "#fff", fontSize: 11, fontWeight: "700" },
+  alertOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", alignItems: "center", justifyContent: "center", padding: SPACING.lg },
+  alertCard: { width: "100%", maxWidth: 360, backgroundColor: COLORS.surface, borderRadius: 20, padding: SPACING.lg, alignItems: "center", borderTopWidth: 6, borderTopColor: COLORS.error, shadowColor: "#000", shadowOpacity: 0.25, shadowOffset: { width: 0, height: 8 }, shadowRadius: 16, elevation: 12 },
+  alertIconWrap: { width: 64, height: 64, borderRadius: 32, backgroundColor: COLORS.error, alignItems: "center", justifyContent: "center", marginTop: -8 },
+  alertTitle: { fontFamily: FONTS.heading, fontSize: 22, fontWeight: "800", color: COLORS.textMain, marginTop: SPACING.md },
+  alertMsg: { fontSize: 15, color: COLORS.textMain, textAlign: "center", marginTop: SPACING.sm, lineHeight: 22 },
+  alertBtn: { marginTop: SPACING.lg, backgroundColor: COLORS.error, paddingVertical: 14, paddingHorizontal: 36, borderRadius: RADII.full, minWidth: 200, alignItems: "center" },
+  alertBtnTxt: { color: "#fff", fontWeight: "800", fontSize: 16, letterSpacing: 0.5 },
 });
