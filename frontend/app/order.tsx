@@ -283,6 +283,7 @@ export default function OrderScreen() {
 
   const openConfirm = () => {
     setErrorMsg(null);
+    if (previewDay != null) return setErrorMsg("Modalità anteprima: invio disabilitato");
     if (!room.trim()) return setErrorMsg(tt("please_room"));
     if (totals.dishes === 0) return setErrorMsg(tt("please_select"));
     setConfirmOpen(true);
@@ -449,6 +450,15 @@ export default function OrderScreen() {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.root}>
+      {previewDay != null ? (
+        <View style={styles.previewBanner}>
+          <Ionicons name="eye-outline" size={14} color="#fff" />
+          <Text style={styles.previewBannerTxt}>ANTEPRIMA · l'invio è disabilitato</Text>
+          <TouchableOpacity onPress={() => router.replace("/admin/preview")} style={styles.previewBannerBtn}>
+            <Text style={styles.previewBannerBtnTxt}>Chiudi</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
       <View style={styles.header}>
         <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={24} color={COLORS.textMain} />
@@ -675,4 +685,8 @@ const styles = StyleSheet.create({
   modalSection: { fontSize: 11, fontWeight: "800", color: COLORS.primary, textTransform: "uppercase", letterSpacing: 1, marginBottom: 4 },
   modalLine: { paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   modalLineTxt: { fontSize: 15, color: COLORS.textMain, fontWeight: "500" },
+  previewBanner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: COLORS.secondary, paddingVertical: 6, paddingHorizontal: SPACING.md },
+  previewBannerTxt: { color: "#fff", fontSize: 11, fontWeight: "800", letterSpacing: 1, flex: 1, textAlign: "center" },
+  previewBannerBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: "#fff" },
+  previewBannerBtnTxt: { color: "#fff", fontSize: 11, fontWeight: "700" },
 });

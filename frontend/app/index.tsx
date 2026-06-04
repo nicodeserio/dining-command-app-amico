@@ -50,6 +50,15 @@ export default function GuestHome() {
 
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.root} testID="guest-home">
+      {previewDay != null ? (
+        <View style={styles.previewBanner}>
+          <Ionicons name="eye-outline" size={14} color="#fff" />
+          <Text style={styles.previewBannerTxt}>ANTEPRIMA · vista ospite</Text>
+          <TouchableOpacity onPress={() => router.replace("/admin/preview")} style={styles.previewBannerBtn}>
+            <Text style={styles.previewBannerBtnTxt}>Chiudi</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
       <View style={styles.topBar}>
         <View style={{ flex: 1 }} />
         <LangSwitcher />
@@ -103,4 +112,8 @@ const styles = StyleSheet.create({
   ctaTxt: { color: "#fff", fontWeight: "700", fontSize: 16 },
   staffLink: { flexDirection: "row", alignItems: "center", gap: 6, alignSelf: "center", paddingVertical: 10, marginTop: 4 },
   staffLinkTxt: { fontSize: 11, color: COLORS.textMuted, textDecorationLine: "underline" },
+  previewBanner: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, backgroundColor: COLORS.secondary, paddingVertical: 6, paddingHorizontal: SPACING.md },
+  previewBannerTxt: { color: "#fff", fontSize: 11, fontWeight: "800", letterSpacing: 1, flex: 1, textAlign: "center" },
+  previewBannerBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, borderWidth: 1, borderColor: "#fff" },
+  previewBannerBtnTxt: { color: "#fff", fontSize: 11, fontWeight: "700" },
 });
