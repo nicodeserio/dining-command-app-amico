@@ -20,10 +20,7 @@ import { COLORS, FONTS, RADII, SPACING } from "@/src/theme";
 import { AllergenBadge, Button, Field, LangSwitcher, pickLocale, useT } from "@/src/ui";
 
 // Quantities per item id, scoped by category for cleaner reads.
-// For "secondi", we instead use the seconds counter map below.
 type Quantities = Record<string, Record<string, number>>;
-// For secondi: per-item quantities split by side variant.
-type SecondiQty = Record<string, { INS: number; CONT: number; NONE: number }>;
 
 export default function OrderScreen() {
   const router = useRouter();
@@ -32,7 +29,6 @@ export default function OrderScreen() {
   const [menu, setMenu] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [quantities, setQuantities] = useState<Quantities>({});
-  const [secondi, setSecondi] = useState<SecondiQty>({});
   const [table, setTable] = useState("");
   const [room, setRoom] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -59,48 +55,13 @@ export default function OrderScreen() {
     });
   };
 
-  const changeSecondoQty = (itemId: string, variant: "INS" | "CONT" | "NONE", delta: number) => {
-    setSecondi((prev) => {
-      const cur = prev[itemId] || { INS: 0, CONT: 0, NONE: 0 };
-      const nextVal = Math.max(0, Math.min(99, cur[variant] + delta));
-      const next = { ...cur, [variant]: nextVal };
-      if (next.INS === 0 && next.CONT === 0 && next.NONE === 0) {
-        const { [itemId]: _drop, ...rest } = prev;
-        return rest;
-      }
-      return { ...prev, [itemId]: next };
-    });
-  };
-
-  // Identify Insalata vs Contorno del giorno from the "contorni" category.
-  const sideOptions = useMemo(() => {
-    if (!menu) return { ins: null as any, cont: null as any };
-    const c = menu.categories.find((x: any) => x.key === "contorni");
-    if (!c) return { ins: null, cont: null };
-    let ins: any = null;
-    let cont: any = null;
-    for (const it of c.items) {
-      const n = (it.name?.it || "").toLowerCase();
-      if (!ins && n.includes("insalata")) ins = it;
-      else if (!cont) cont = it;
-    }
-    return { ins, cont };
-  }, [menu]);
-
-  const setSide = (itemId: string, value: "INS" | "CONT" | "NONE") => {
-    // legacy helper kept for backwards compat; unused now
-    void itemId; void value;
-  };
-
   const totals = useMemo(() => {
     let dishes = 0;
-    Object.entries(quantities).forEach(([catKey, m]) => {
-      if (catKey === "secondi") return; // counted from secondi map
-      Object.values(m).forEach((q) => { dishes += q; });
+    Object.values(quantities).forEach((cat) => {
+      Object.values(cat).forEach((q) => { dishes += q; });
     });
-    Object.values(secondi).forEach((v) => { dishes += v.INS + v.CONT + v.NONE; });
     return { dishes };
-  }, [quantities, secondi]);
+  }, [quantities]);
 
   const submit = async () => {
     setErrorMsg(null);
@@ -111,10 +72,8 @@ export default function OrderScreen() {
     setSubmitting(true);
     try {
       const items: any[] = [];
-      const skipCat = (k: string) => k === "contorni" || k === "secondi";
       const allCats = [...menu.categories, ...(menu.kids_menu?.categories || [])];
       allCats.forEach((cat: any) => {
-        if (skipCat(cat.key)) return;
         const cQ = quantities[cat.key] || {};
         Object.entries(cQ).forEach(([id, qty]) => {
           const found = cat.items.find((i: any) => i.id === id);
@@ -129,34 +88,6 @@ export default function OrderScreen() {
           }
         });
       });
-      // Secondi: explode into one entry per side variant.
-      const secondiCat = menu.categories.find((c: any) => c.key === "secondi");
-      if (secondiCat) {
-        for (const [itemId, splits] of Object.entries(secondi)) {
-          const found = secondiCat.items.find((i: any) => i.id === itemId);
-          if (!found) continue;
-          const variants: ("INS" | "CONT" | "NONE")[] = ["INS", "CONT", "NONE"];
-          for (const v of variants) {
-            const q = splits[v];
-            if (!q || q <= 0) continue;
-            const payload: any = {
-              item_id: itemId,
-              category_key: "secondi",
-              name_it: found.name.it,
-              short_it: found.short_it || found.name.it.split(" ")[0],
-              quantity: q,
-            };
-            if (v === "INS" && sideOptions.ins) {
-              payload.side = "INS";
-              payload.side_name_it = sideOptions.ins.name.it;
-            } else if (v === "CONT" && sideOptions.cont) {
-              payload.side = "CONT";
-              payload.side_name_it = sideOptions.cont.name.it;
-            }
-            items.push(payload);
-          }
-        }
-      }
       const created = await api.createOrder({
         table_number: table.trim(),
         room_number: room.trim(),
@@ -176,61 +107,6 @@ export default function OrderScreen() {
   }
 
   const renderItem = (cat: any, it: any, opts: { kids?: boolean } = {}) => {
-    // Secondi get a special 3-line renderer (INS / CONT / no-side counters).
-    if (cat.key === "secondi") {
-      const splits = secondi[it.id] || { INS: 0, CONT: 0, NONE: 0 };
-      const total = splits.INS + splits.CONT + splits.NONE;
-      const isOn = total > 0;
-      return (
-        <View key={it.id} style={[styles.item, isOn && styles.itemOn]} testID={`dish-${it.id}`}>
-          <View style={{ marginBottom: 8 }}>
-            <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
-            {it.allergens?.length ? (
-              <View style={styles.allergRow}>
-                {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
-              </View>
-            ) : null}
-          </View>
-          {(["INS", "CONT", "NONE"] as const).map((variant) => {
-            const label = variant === "INS"
-              ? `con ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
-              : variant === "CONT"
-                ? `con ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`
-                : (lang === "it" ? "senza contorno" : lang === "en" ? "no side" : "ohne Beilage");
-            // Hide the variant row if the option doesn't exist for this menu (e.g. no INS).
-            if (variant === "INS" && !sideOptions.ins) return null;
-            if (variant === "CONT" && !sideOptions.cont) return null;
-            const q = splits[variant];
-            return (
-              <View key={variant} style={styles.variantRow} testID={`secondo-${it.id}-${variant}`}>
-                <Text style={styles.variantLabel}>{label}</Text>
-                <View style={styles.qtyControls}>
-                  <TouchableOpacity
-                    testID={`qty-minus-${it.id}-${variant}`}
-                    onPress={() => changeSecondoQty(it.id, variant, -1)}
-                    disabled={q === 0}
-                    style={[styles.qtyBtn, q === 0 && styles.qtyBtnDisabled]}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="remove" size={18} color={q === 0 ? COLORS.textMuted : COLORS.primary} />
-                  </TouchableOpacity>
-                  <Text style={[styles.qtyValue, q > 0 && styles.qtyValueOn]} testID={`qty-value-${it.id}-${variant}`}>{q}</Text>
-                  <TouchableOpacity
-                    testID={`qty-plus-${it.id}-${variant}`}
-                    onPress={() => changeSecondoQty(it.id, variant, +1)}
-                    style={styles.qtyBtn}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="add" size={18} color={COLORS.primary} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-            );
-          })}
-        </View>
-      );
-    }
-
     const qty = quantities[cat.key]?.[it.id] || 0;
     const isOn = qty > 0;
     return (
@@ -269,9 +145,6 @@ export default function OrderScreen() {
     );
   };
 
-  // Filter out the standalone "contorni" category from rendering — contorni are picked per secondo.
-  const visibleCats = menu.categories.filter((c: any) => c.key !== "contorni");
-
   return (
     <SafeAreaView edges={["top", "bottom"]} style={styles.root}>
       <View style={styles.header}>
@@ -298,7 +171,7 @@ export default function OrderScreen() {
             </View>
           </View>
 
-          {visibleCats.map((cat: any) => (
+          {menu.categories.map((cat: any) => (
             <View key={cat.key} style={styles.catBlock}>
               <Text style={styles.catTitle}>{pickLocale(cat.title, lang)}</Text>
               {cat.items.map((it: any) => renderItem(cat, it))}
@@ -359,15 +232,6 @@ const styles = StyleSheet.create({
   qtyValue: { minWidth: 22, textAlign: "center", fontWeight: "700", fontSize: 16, color: COLORS.textMuted },
   qtyValueOn: { color: COLORS.primary, fontSize: 18 },
   qtyValueOnKids: { color: COLORS.secondary, fontSize: 18 },
-  sideRow: { marginTop: SPACING.sm, paddingTop: SPACING.sm, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
-  variantRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
-  variantLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500", paddingRight: SPACING.sm },
-  sideLabel: { fontSize: 11, color: COLORS.textMuted, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 },
-  sideChoices: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  sideChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADII.full, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, flexShrink: 0 },
-  sideChipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
-  sideChipTxt: { fontSize: 13, color: COLORS.textMain, fontWeight: "600" },
-  sideChipTxtOn: { color: "#fff" },
   kidsBlock: { marginTop: SPACING.xl, padding: SPACING.md, borderRadius: RADII.lg, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary },
   kidsHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: SPACING.sm },
   kidsTitle: { fontFamily: FONTS.heading, fontSize: 20, fontWeight: "700", color: COLORS.secondary },

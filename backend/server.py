@@ -475,23 +475,24 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
         "antipasto": "Antipasto",
         "primi": "Primi",
         "secondi": "Secondi",
+        "contorni": "Contorni",
         "dolce": "Dolce",
         "kids_primi": "Bambini Primi",
         "kids_secondi": "Bambini Secondi",
         "kids_freddi": "Bambini Freddi",
     }
     section_order = [
-        "antipasto", "primi", "secondi", "dolce",
+        "antipasto", "primi", "secondi", "contorni", "dolce",
         "kids_primi", "kids_secondi", "kids_freddi",
     ]
 
     def item_line(label: str, qty: int, side: Optional[str]):
+        # Side suffix kept for backwards compatibility with orders submitted under the old flow.
         suffix = ""
         if side == "INS":
             suffix = " + INS"
         elif side == "CONT":
             suffix = " + CONT"
-        # Always show quantity, even when 1.
         return f"{label} × {qty}{suffix}"
 
     def draw_section(key: str):
