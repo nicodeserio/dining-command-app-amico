@@ -506,9 +506,11 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
         y -= 4.5 * mm
         c.setFont("Helvetica", 10.5)
         for it in items:
-            short = it.get("short_it") or it.get("name_it") or ""
+            # For kids items use the full name; for adult items use the short name.
+            is_kid = (it.get("category_key") or "").startswith("kids_")
+            label = (it.get("name_it") if is_kid else it.get("short_it")) or it.get("name_it") or ""
             qty = int(it.get("quantity", 1) or 1)
-            line = item_line(short, qty, it.get("side"))
+            line = item_line(label, qty, it.get("side"))
             c.drawString(left + 2 * mm, y, line)
             y -= 4.2 * mm
         # spacer between sections
