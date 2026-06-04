@@ -1,6 +1,6 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -23,6 +23,8 @@ export default function GuestHome() {
   const router = useRouter();
   const { lang } = useLang();
   const tt = useT();
+  const { day } = useLocalSearchParams<{ day?: string }>();
+  const previewDay = day != null ? Math.max(0, Math.min(6, Number(day))) : null;
   const [menu, setMenu] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export default function GuestHome() {
     (async () => {
       setLoading(true);
       try {
-        const m = await api.todayMenu();
+        const m = previewDay != null ? await api.getMenuByDay(previewDay) : await api.todayMenu();
         setMenu(m);
       } catch (e: any) {
         setErr(e?.message ?? String(e));
@@ -39,7 +41,7 @@ export default function GuestHome() {
         setLoading(false);
       }
     })();
-  }, []);
+  }, [previewDay]);
 
   if (loading) return <View style={styles.centered}><ActivityIndicator color={COLORS.primary} size="large" /></View>;
   if (err || !menu) return <View style={styles.centered}><Text style={{ color: COLORS.error }}>{err || "Errore"}</Text></View>;
@@ -59,6 +61,11 @@ export default function GuestHome() {
 
         <Text style={styles.menuLabel}>{tt("todays_menu")}</Text>
         <Text style={styles.day}>{dayName(dow, lang)} · {pickLocale(menu.title, lang)}</Text>
+        <Text style={styles.time}>
+          {dow === 3
+            ? "Ore 20:00"
+            : "Ore 19:45 · ingresso gradito entro le 20:30"}
+        </Text>
 
         <View style={styles.disclaimer}>
           <Ionicons name="information-circle-outline" size={18} color={COLORS.secondary} style={{ marginBottom: 6 }} />
@@ -87,7 +94,8 @@ const styles = StyleSheet.create({
   logo: { width: 200, height: 200, marginTop: SPACING.lg, marginBottom: SPACING.md },
   hotel: { fontFamily: FONTS.heading, fontSize: 16, fontWeight: "700", color: COLORS.textMain, letterSpacing: 2, textAlign: "center", marginBottom: SPACING.xl },
   menuLabel: { fontSize: 12, fontWeight: "700", color: COLORS.textMuted, textTransform: "uppercase", letterSpacing: 2 },
-  day: { fontFamily: FONTS.heading, fontSize: 24, fontWeight: "700", color: COLORS.primary, textAlign: "center", marginTop: 6, marginBottom: SPACING.xl },
+  day: { fontFamily: FONTS.heading, fontSize: 24, fontWeight: "700", color: COLORS.primary, textAlign: "center", marginTop: 6 },
+  time: { fontSize: 13, color: COLORS.textMuted, fontWeight: "600", textAlign: "center", marginTop: 6, marginBottom: SPACING.xl },
   disclaimer: { padding: SPACING.md, borderRadius: RADII.md, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary, alignItems: "center", marginTop: SPACING.md },
   disclaimerTxt: { fontSize: 12, color: COLORS.textMain, textAlign: "center", lineHeight: 18 },
   ctaWrap: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
