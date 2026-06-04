@@ -27,8 +27,10 @@ const CATEGORY_LABEL: Record<string, string> = {
   antipasto: "Antipasto",
   primi: "Primi",
   secondi: "Secondi",
-  contorni: "Contorni",
-  dolce: "Dolce / Frutta",
+  dolce: "Dolce",
+  kids_primi: "Bambini · Primi",
+  kids_secondi: "Bambini · Secondi",
+  kids_freddi: "Bambini · Piatti Freddi",
 };
 
 export default function OrderDetail() {
@@ -166,16 +168,22 @@ export default function OrderDetail() {
 
           <View style={styles.ticketDivider} />
 
-          {["antipasto", "primi", "secondi", "contorni", "dolce"].map((k) =>
+          {["antipasto", "primi", "secondi", "dolce", "kids_primi", "kids_secondi", "kids_freddi"].map((k) =>
             byCat[k] ? (
               <View key={k} style={{ marginBottom: SPACING.sm }}>
                 <Text style={styles.ticketCat}>{CATEGORY_LABEL[k]?.toUpperCase()}</Text>
-                {byCat[k].map((it) => (
-                  <View key={it.item_id} style={styles.ticketLine}>
-                    <Text style={styles.ticketItem}>• {it.name_it}</Text>
-                    <Text style={styles.ticketQty}>× {it.quantity || 1}</Text>
-                  </View>
-                ))}
+                {byCat[k].map((it) => {
+                  const short = it.short_it || it.name_it;
+                  const qty = it.quantity || 1;
+                  const sideSuffix = it.side === "INS" ? " + INS" : it.side === "CONT" ? " + CONT" : "";
+                  return (
+                    <View key={it.item_id} style={styles.ticketLine}>
+                      <Text style={styles.ticketItem}>
+                        {short}{qty > 1 ? ` × ${qty}` : ""}{sideSuffix}
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
             ) : null,
           )}

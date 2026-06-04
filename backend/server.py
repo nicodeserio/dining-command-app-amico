@@ -24,6 +24,7 @@ from reportlab.pdfgen import canvas as pdf_canvas
 from starlette.middleware.cors import CORSMiddleware
 
 from seed_data import ALLERGEN_LEGEND, FROZEN_NOTE, WEEK_MENUS
+from seed_kids import KIDS_MENU
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -132,7 +133,10 @@ class SelectedItem(BaseModel):
     item_id: str
     category_key: str
     name_it: str
+    short_it: Optional[str] = None
     quantity: int = Field(default=1, ge=1, le=99)
+    side: Optional[Literal["INS", "CONT"]] = None
+    side_name_it: Optional[str] = None
 
 
 class OrderCreate(BaseModel):
@@ -178,6 +182,69 @@ app = FastAPI(title="Hotel Delfino API")
 api = APIRouter(prefix="/api")
 
 
+import re
+
+FILLER_WORDS = {
+    "di", "del", "della", "dello", "dei", "degli", "delle",
+    "al", "alla", "allo", "agli", "alle",
+    "con", "in", "e", "ed", "su", "sul", "sulla",
+    "the", "with", "and", "of", "to", "from",
+}
+
+# Per-item short overrides keyed by item id (when default heuristic doesn't match user's preferred name).
+SHORT_OVERRIDES = {
+    "lun-s1": "Merluzzo",     # Suprema di merluzzo → Merluzzo
+    "mar-s2": "Agnello",      # Costine di agnello → Agnello
+    "mar-s3": "Arista",       # Arista porchettata → Arista
+    "gio-s1": "Branzino",
+    "ven-s2": "Scaloppine",
+    "ven-s3": "Insalatona",
+    "sab-s1": "Moscardini",
+    "sab-s2": "Vitello",
+    "dom-s2": "Cinghiale",
+    "dom-s3": "Prosciutto",
+}
+
+
+def derive_short(item: dict) -> str:
+    """Return a short, ticket-friendly name for an item."""
+    if item.get("short"):
+        return item["short"]
+    if item["id"] in SHORT_OVERRIDES:
+        return SHORT_OVERRIDES[item["id"]]
+    name = item.get("name", {}).get("it", "")
+    cleaned = re.sub(r"[*\-,()]", " ", name)
+    words = [w for w in cleaned.split() if w]
+    keep = [w for w in words if w.lower() not in FILLER_WORDS]
+    chosen = keep[0] if keep else (words[0] if words else name)
+    return chosen
+
+
+def menu_with_shorts(menu: dict) -> dict:
+    """Attach a `short_it` to each item for ticket / docket rendering."""
+    if not menu:
+        return menu
+    for cat in menu.get("categories", []):
+        for it in cat.get("items", []):
+            it["short_it"] = derive_short(it)
+    return menu
+
+
+def find_side_items(menu: dict) -> dict:
+    """In the current day's menu, locate the insalata and contorno-del-giorno items."""
+    out = {"ins": None, "cont": None}
+    for cat in menu.get("categories", []):
+        if cat.get("key") == "contorni":
+            for it in cat.get("items", []):
+                name = (it.get("name", {}).get("it") or "").lower()
+                if "insalata" in name and out["ins"] is None:
+                    out["ins"] = it
+                else:
+                    if out["cont"] is None:
+                        out["cont"] = it
+    return out
+
+
 @app.on_event("startup")
 async def on_startup() -> None:
     # Seed admin
@@ -210,6 +277,16 @@ async def on_startup() -> None:
             "printer_email": "",
             "guest_app_url": os.environ.get("EXPO_PUBLIC_BACKEND_URL", ""),
         })
+
+    # Seed kids menu (single doc, used every day)
+    if not await db.kids_menu.find_one({"_id": "main"}):
+        await db.kids_menu.insert_one({
+            "_id": "main",
+            "title": KIDS_MENU["title"],
+            "categories": KIDS_MENU["categories"],
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        })
+        logger.info("Seeded kids menu")
 
 
 @app.on_event("shutdown")
@@ -257,8 +334,11 @@ async def get_today_menu() -> dict:
     menu = await db.menus.find_one({"day_of_week": dow}, {"_id": 0})
     if not menu:
         raise HTTPException(status_code=404, detail="Menu non disponibile")
+    kids = await db.kids_menu.find_one({"_id": "main"}, {"_id": 0})
+    menu = menu_with_shorts(menu)
     menu["allergens"] = ALLERGEN_LEGEND
     menu["frozen_note"] = FROZEN_NOTE
+    menu["kids_menu"] = menu_with_shorts(kids) if kids else None
     return menu
 
 
@@ -269,9 +349,34 @@ async def get_menu_by_day(day: int) -> dict:
     menu = await db.menus.find_one({"day_of_week": day}, {"_id": 0})
     if not menu:
         raise HTTPException(status_code=404, detail="Menu non trovato")
+    kids = await db.kids_menu.find_one({"_id": "main"}, {"_id": 0})
+    menu = menu_with_shorts(menu)
     menu["allergens"] = ALLERGEN_LEGEND
     menu["frozen_note"] = FROZEN_NOTE
+    menu["kids_menu"] = menu_with_shorts(kids) if kids else None
     return menu
+
+
+@api.get("/kids_menu")
+async def get_kids_menu() -> dict:
+    kids = await db.kids_menu.find_one({"_id": "main"}, {"_id": 0})
+    if not kids:
+        raise HTTPException(status_code=404, detail="Kids menu non disponibile")
+    return kids
+
+
+class KidsMenuUpdate(BaseModel):
+    title: L10n
+    categories: List[MenuCategory]
+
+
+@api.put("/admin/kids_menu")
+async def update_kids_menu(body: KidsMenuUpdate, _=Depends(get_current_admin)) -> dict:
+    payload = body.model_dump()
+    payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.kids_menu.update_one({"_id": "main"}, {"$set": payload}, upsert=True)
+    out = await db.kids_menu.find_one({"_id": "main"}, {"_id": 0})
+    return out
 
 
 @api.put("/admin/menus/{day}")
@@ -336,96 +441,86 @@ async def get_order(order_id: str, _=Depends(get_current_admin)) -> dict:
 
 
 def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
-    """Build A6 portrait PDF docket for an order."""
+    """Build A6 LANDSCAPE synthetic docket matching the printed blocchetto style."""
     buf = BytesIO()
-    page = (A6[0], A6[1])  # 105mm x 148mm
+    # A6 landscape: 148mm × 105mm
+    page = (A6[1], A6[0])
     c = pdf_canvas.Canvas(buf, pagesize=page)
     width, height = page
-    margin = 6 * mm
-    y = height - margin
+    left = 10 * mm
+    right = width - 8 * mm
+    y = height - 12 * mm
 
-    # Header
-    c.setFont("Helvetica-Bold", 11)
-    c.drawString(margin, y, hotel_name[:38])
-    y -= 5 * mm
-    c.setFont("Helvetica", 8)
-    c.drawString(margin, y, "COMANDA")
-    # Order ID short
-    c.drawRightString(width - margin, y, f"#{order['id'][:8].upper()}")
-    y -= 3 * mm
-    c.setLineWidth(0.5)
-    c.line(margin, y, width - margin, y)
-    y -= 4 * mm
+    # Day and Room header — like the photo
+    dow = int(order.get("day_of_week", 0))
+    day_names_it = ["LUNEDÌ", "MARTEDÌ", "MERCOLEDÌ", "GIOVEDÌ", "VENERDÌ", "SABATO", "DOMENICA"]
+    day_label = day_names_it[dow] if 0 <= dow < 7 else "OGGI"
+    room = str(order.get("room_number", "") or "")
+    table = str(order.get("table_number", "") or "")
 
-    # Table & Room
-    c.setFont("Helvetica-Bold", 14)
-    c.drawString(margin, y, f"Tavolo: {order.get('table_number', '-')}")
-    c.drawRightString(width - margin, y, f"Camera: {order.get('room_number', '-')}")
-    y -= 5 * mm
-
-    c.setFont("Helvetica", 7)
-    try:
-        dt = datetime.fromisoformat(order["created_at"].replace("Z", "+00:00"))
-        date_str = dt.strftime("%d/%m/%Y %H:%M")
-    except Exception:
-        date_str = order.get("created_at", "")
-    c.drawString(margin, y, f"Data: {date_str}")
-    y -= 3 * mm
-    c.drawString(margin, y, f"Menu: {order.get('menu_title_it', '')}")
-    y -= 4 * mm
-    c.line(margin, y, width - margin, y)
-    y -= 4 * mm
+    c.setFont("Helvetica-Bold", 16)
+    header_left = f"{day_label} – CAMERA"
+    c.drawString(left, y, header_left)
+    # Room number aligned to right of header
+    c.setFont("Helvetica-Bold", 16)
+    c.drawRightString(right, y, room)
+    y -= 8 * mm
 
     # Group items by category
     items_by_cat: dict = {}
     for it in order.get("items", []):
         items_by_cat.setdefault(it["category_key"], []).append(it)
 
-    cat_labels = {
+    section_labels = {
         "antipasto": "Antipasto",
         "primi": "Primi",
         "secondi": "Secondi",
-        "contorni": "Contorni",
-        "dolce": "Dolce / Frutta",
+        "dolce": "Dolce",
+        "kids_primi": "Bambini Primi",
+        "kids_secondi": "Bambini Secondi",
+        "kids_freddi": "Bambini Freddi",
     }
+    section_order = [
+        "antipasto", "primi", "secondi", "dolce",
+        "kids_primi", "kids_secondi", "kids_freddi",
+    ]
 
-    for key in ["antipasto", "primi", "secondi", "contorni", "dolce"]:
-        if key not in items_by_cat:
-            continue
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(margin, y, cat_labels.get(key, key).upper())
-        y -= 4 * mm
-        c.setFont("Helvetica", 9)
-        for it in items_by_cat[key]:
-            name = it.get("name_it", "")
+    def item_line(label: str, qty: int, side: Optional[str]):
+        suffix = ""
+        if side == "INS":
+            suffix = " + INS"
+        elif side == "CONT":
+            suffix = " + CONT"
+        qty_part = f" × {qty}" if qty > 1 else ""
+        return f"{label}{qty_part}{suffix}"
+
+    def draw_section(key: str):
+        nonlocal y
+        items = items_by_cat.get(key) or []
+        # Always draw section header for the day's standard sections (matches the blocchetto).
+        # For kids/optional sections, only when items present.
+        is_optional = key.startswith("kids_")
+        if is_optional and not items:
+            return
+        c.setFont("Helvetica-Bold", 11)
+        c.drawString(left, y, section_labels[key])
+        y -= 4.5 * mm
+        c.setFont("Helvetica", 10.5)
+        for it in items:
+            short = it.get("short_it") or it.get("name_it") or ""
             qty = int(it.get("quantity", 1) or 1)
-            max_chars = 38
-            short = name if len(name) <= max_chars else name[: max_chars - 1] + "…"
-            # Quantity badge on the right, name on the left
-            c.drawString(margin + 1 * mm, y, f"• {short}")
-            c.setFont("Helvetica-Bold", 9)
-            c.drawRightString(width - margin, y, f"× {qty}")
-            c.setFont("Helvetica", 9)
-            y -= 4 * mm
-            if y < margin + 20 * mm:
-                c.showPage()
-                y = height - margin
-        y -= 1 * mm
+            line = item_line(short, qty, it.get("side"))
+            c.drawString(left + 2 * mm, y, line)
+            y -= 4.2 * mm
+        # spacer between sections
+        y -= 2.2 * mm
 
-    if order.get("notes"):
-        y -= 2 * mm
-        c.setFont("Helvetica-Bold", 9)
-        c.drawString(margin, y, "NOTE")
-        y -= 4 * mm
-        c.setFont("Helvetica", 9)
-        notes = order["notes"]
-        for chunk in [notes[i:i + 42] for i in range(0, len(notes), 42)]:
-            c.drawString(margin + 1 * mm, y, chunk)
-            y -= 4 * mm
+    for s in section_order:
+        draw_section(s)
 
-    # Footer
-    c.setFont("Helvetica-Oblique", 6)
-    c.drawString(margin, margin, f"ID ordine: {order['id']}")
+    # Footer: small table & order id
+    c.setFont("Helvetica-Oblique", 6.5)
+    c.drawString(left, 6 * mm, f"Tavolo {table}   ·   {hotel_name}   ·   #{order['id'][:8].upper()}")
 
     c.showPage()
     c.save()

@@ -106,6 +106,34 @@ export default function GuestHome() {
             </View>
           ))}
 
+          {/* Kids menu (always available) */}
+          {menu.kids_menu ? (
+            <View style={styles.kidsCard} testID="kids-menu-card">
+              <View style={styles.kidsHead}>
+                <Ionicons name="happy" size={20} color={COLORS.secondary} />
+                <Text style={styles.kidsTitleHero}>{pickLocale(menu.kids_menu.title, lang)}</Text>
+              </View>
+              {menu.kids_menu.categories.map((cat: any) => (
+                <View key={cat.key} style={{ marginBottom: SPACING.sm }}>
+                  <Text style={styles.kidsSubcat}>{pickLocale(cat.title, lang)}</Text>
+                  {cat.items.map((it: any) => (
+                    <View key={it.id} style={styles.kidsDishRow}>
+                      <View style={[styles.dot, { backgroundColor: COLORS.secondary }]} />
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.dishName}>{pickLocale(it.name, lang)}</Text>
+                        {it.allergens?.length ? (
+                          <View style={styles.allergRow}>
+                            {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
+                          </View>
+                        ) : null}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           {/* Allergen legend */}
           <View style={styles.legendBlock}>
             <Text style={styles.legendTitle}>{tt("allergens")}</Text>
@@ -198,6 +226,18 @@ const styles = StyleSheet.create({
     marginTop: 8, marginRight: 10,
   },
   dishName: { fontSize: 16, color: COLORS.textMain, fontWeight: "500" },
+  kidsCard: {
+    marginTop: SPACING.md,
+    padding: SPACING.md,
+    backgroundColor: COLORS.secondaryLight,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.secondary,
+  },
+  kidsHead: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: SPACING.sm },
+  kidsTitleHero: { fontFamily: FONTS.heading, fontSize: 22, fontWeight: "700", color: COLORS.secondary },
+  kidsSubcat: { fontSize: 12, fontWeight: "800", color: COLORS.secondary, textTransform: "uppercase", letterSpacing: 1, marginTop: 6, marginBottom: 4 },
+  kidsDishRow: { flexDirection: "row", alignItems: "flex-start", paddingVertical: 6 },
   allergRow: { flexDirection: "row", flexWrap: "wrap", marginTop: 4 },
   legendBlock: { marginTop: SPACING.md, padding: SPACING.md, backgroundColor: COLORS.primaryLight, borderRadius: RADII.lg },
   legendTitle: { fontSize: 13, fontWeight: "700", color: COLORS.primary, textTransform: "uppercase", letterSpacing: 1, marginBottom: 10 },
