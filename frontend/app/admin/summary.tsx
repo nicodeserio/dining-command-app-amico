@@ -3,6 +3,7 @@ import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -65,8 +66,22 @@ export default function DailySummary() {
             placeholderTextColor={COLORS.textMuted}
           />
         </View>
-        <View style={{ width: 140, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
-          <Button testID="summary-load-btn" label="Calcola totali" onPress={load} loading={loading} fullWidth />
+        <View style={{ width: 130, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
+          <Button testID="summary-load-btn" label="Calcola" onPress={load} loading={loading} fullWidth />
+        </View>
+        <View style={{ width: 110, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
+          <Button
+            testID="summary-print-btn"
+            label="Stampa"
+            variant="secondary"
+            onPress={() => {
+              if (Platform.OS === "web") {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                (globalThis as any).window?.print?.();
+              }
+            }}
+            fullWidth
+          />
         </View>
       </View>
 
