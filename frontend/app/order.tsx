@@ -98,6 +98,28 @@ export default function OrderScreen() {
     });
   };
 
+  // +/- on the dish title row: adds to NONE (default) or removes from the
+  // first non-empty bucket in order NONE -> CONT -> INS so the user keeps
+  // their already-assigned contorni untouched until last.
+  const changeSecondoTotal = (itemId: string, delta: number) => {
+    setSecondi((prev) => {
+      const cur = prev[itemId] || { INS: 0, CONT: 0, NONE: 0 };
+      const next = { ...cur };
+      if (delta > 0) {
+        next.NONE = Math.min(99, next.NONE + 1);
+      } else {
+        if (next.NONE > 0) next.NONE -= 1;
+        else if (next.CONT > 0) next.CONT -= 1;
+        else if (next.INS > 0) next.INS -= 1;
+      }
+      if (next.INS === 0 && next.CONT === 0 && next.NONE === 0) {
+        const { [itemId]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [itemId]: next };
+    });
+  };
+
   const clearAll = () => {
     setQuantities({});
     setSecondi({});
@@ -202,49 +224,75 @@ export default function OrderScreen() {
       const isOn = total > 0;
       return (
         <View key={it.id} style={[styles.item, isOn && styles.itemOn]} testID={`dish-${it.id}`}>
-          <View style={{ marginBottom: 8 }}>
-            <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
-            {it.allergens?.length ? (
-              <View style={styles.allergRow}>
-                {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
-              </View>
-            ) : null}
-          </View>
-          {(["INS", "CONT", "NONE"] as const).map((variant) => {
-            if (variant === "INS" && !sideOptions.ins) return null;
-            if (variant === "CONT" && !sideOptions.cont) return null;
-            const label = variant === "INS"
-              ? `con ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
-              : variant === "CONT"
-                ? `con ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`
-                : (lang === "it" ? "senza contorno" : lang === "en" ? "no side" : "ohne Beilage");
-            const q = splits[variant];
-            return (
-              <View key={variant} style={styles.variantRow} testID={`secondo-${it.id}-${variant}`}>
-                <Text style={styles.variantLabel}>{label}</Text>
-                <View style={styles.qtyControls}>
-                  <TouchableOpacity
-                    testID={`qty-minus-${it.id}-${variant}`}
-                    onPress={() => changeSecondoQty(it.id, variant, -1)}
-                    disabled={q === 0}
-                    style={[styles.qtyBtn, q === 0 && styles.qtyBtnDisabled]}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="remove" size={18} color={q === 0 ? COLORS.textMuted : COLORS.primary} />
-                  </TouchableOpacity>
-                  <Text style={[styles.qtyValue, q > 0 && styles.qtyValueOn]} testID={`qty-value-${it.id}-${variant}`}>{q}</Text>
-                  <TouchableOpacity
-                    testID={`qty-plus-${it.id}-${variant}`}
-                    onPress={() => changeSecondoQty(it.id, variant, +1)}
-                    style={styles.qtyBtn}
-                    activeOpacity={0.7}
-                  >
-                    <Ionicons name="add" size={18} color={COLORS.primary} />
-                  </TouchableOpacity>
+          <View style={styles.itemRow}>
+            <View style={{ flex: 1, paddingRight: SPACING.sm }}>
+              <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
+              {it.allergens?.length ? (
+                <View style={styles.allergRow}>
+                  {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
                 </View>
-              </View>
-            );
-          })}
+              ) : null}
+            </View>
+            <View style={styles.qtyControls}>
+              <TouchableOpacity
+                testID={`qty-minus-${it.id}`}
+                onPress={() => changeSecondoTotal(it.id, -1)}
+                disabled={total === 0}
+                style={[styles.qtyBtn, total === 0 && styles.qtyBtnDisabled]}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="remove" size={18} color={total === 0 ? COLORS.textMuted : COLORS.primary} />
+              </TouchableOpacity>
+              <Text style={[styles.qtyValue, isOn && styles.qtyValueOn]} testID={`qty-value-${it.id}`}>{total}</Text>
+              <TouchableOpacity
+                testID={`qty-plus-${it.id}`}
+                onPress={() => changeSecondoTotal(it.id, +1)}
+                style={styles.qtyBtn}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="add" size={18} color={COLORS.primary} />
+              </TouchableOpacity>
+            </View>
+          </View>
+          {isOn ? (
+            <View style={{ marginTop: SPACING.sm }}>
+              {(["INS", "CONT", "NONE"] as const).map((variant) => {
+                if (variant === "INS" && !sideOptions.ins) return null;
+                if (variant === "CONT" && !sideOptions.cont) return null;
+                const label = variant === "INS"
+                  ? `con ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
+                  : variant === "CONT"
+                    ? `con ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`
+                    : (lang === "it" ? "senza contorno" : lang === "en" ? "no side" : "ohne Beilage");
+                const q = splits[variant];
+                return (
+                  <View key={variant} style={styles.variantRow} testID={`secondo-${it.id}-${variant}`}>
+                    <Text style={styles.variantLabel}>{label}</Text>
+                    <View style={styles.qtyControls}>
+                      <TouchableOpacity
+                        testID={`qty-minus-${it.id}-${variant}`}
+                        onPress={() => changeSecondoQty(it.id, variant, -1)}
+                        disabled={q === 0}
+                        style={[styles.qtyBtnSmall, q === 0 && styles.qtyBtnDisabled]}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="remove" size={14} color={q === 0 ? COLORS.textMuted : COLORS.primary} />
+                      </TouchableOpacity>
+                      <Text style={[styles.qtyValueSmall, q > 0 && styles.qtyValueOn]} testID={`qty-value-${it.id}-${variant}`}>{q}</Text>
+                      <TouchableOpacity
+                        testID={`qty-plus-${it.id}-${variant}`}
+                        onPress={() => changeSecondoQty(it.id, variant, +1)}
+                        style={styles.qtyBtnSmall}
+                        activeOpacity={0.7}
+                      >
+                        <Ionicons name="add" size={14} color={COLORS.primary} />
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
         </View>
       );
     }
@@ -428,6 +476,8 @@ const styles = StyleSheet.create({
   allergRow: { flexDirection: "row", flexWrap: "wrap", marginTop: 4 },
   qtyControls: { flexDirection: "row", alignItems: "center", gap: 8 },
   qtyBtn: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: COLORS.primary, backgroundColor: COLORS.surface, alignItems: "center", justifyContent: "center" },
+  qtyBtnSmall: { width: 26, height: 26, borderRadius: 13, borderWidth: 1.2, borderColor: COLORS.primary, backgroundColor: COLORS.surface, alignItems: "center", justifyContent: "center" },
+  qtyValueSmall: { minWidth: 20, textAlign: "center", fontWeight: "700", fontSize: 14, color: COLORS.textMuted },
   qtyBtnKids: { borderColor: COLORS.secondary },
   qtyBtnDisabled: { borderColor: COLORS.border, backgroundColor: COLORS.background },
   qtyValue: { minWidth: 22, textAlign: "center", fontWeight: "700", fontSize: 16, color: COLORS.textMuted },
