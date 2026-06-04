@@ -491,8 +491,8 @@ def _generate_a6_pdf(order: dict, hotel_name: str) -> bytes:
             suffix = " + INS"
         elif side == "CONT":
             suffix = " + CONT"
-        qty_part = f" × {qty}" if qty > 1 else ""
-        return f"{label}{qty_part}{suffix}"
+        # Always show quantity, even when 1.
+        return f"{label} × {qty}{suffix}"
 
     def draw_section(key: str):
         nonlocal y

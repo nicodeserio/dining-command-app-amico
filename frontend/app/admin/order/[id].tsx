@@ -177,9 +177,9 @@ export default function OrderDetail() {
                   const qty = it.quantity || 1;
                   const sideSuffix = it.side === "INS" ? " + INS" : it.side === "CONT" ? " + CONT" : "";
                   return (
-                    <View key={it.item_id} style={styles.ticketLine}>
+                    <View key={`${it.item_id}-${it.side || "x"}`} style={styles.ticketLine}>
                       <Text style={styles.ticketItem}>
-                        {short}{qty > 1 ? ` × ${qty}` : ""}{sideSuffix}
+                        {short} × {qty}{sideSuffix}
                       </Text>
                     </View>
                   );

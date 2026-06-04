@@ -20,9 +20,10 @@ import { COLORS, FONTS, RADII, SPACING } from "@/src/theme";
 import { AllergenBadge, Button, Field, LangSwitcher, pickLocale, useT } from "@/src/ui";
 
 // Quantities per item id, scoped by category for cleaner reads.
+// For "secondi", we instead use the seconds counter map below.
 type Quantities = Record<string, Record<string, number>>;
-// Side choice per secondi item id ("INS" | "CONT" | "NONE")
-type SideMap = Record<string, "INS" | "CONT" | "NONE">;
+// For secondi: per-item quantities split by side variant.
+type SecondiQty = Record<string, { INS: number; CONT: number; NONE: number }>;
 
 export default function OrderScreen() {
   const router = useRouter();
@@ -31,7 +32,7 @@ export default function OrderScreen() {
   const [menu, setMenu] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [quantities, setQuantities] = useState<Quantities>({});
-  const [sides, setSides] = useState<SideMap>({});
+  const [secondi, setSecondi] = useState<SecondiQty>({});
   const [table, setTable] = useState("");
   const [room, setRoom] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -56,19 +57,19 @@ export default function OrderScreen() {
       else cat[itemId] = next;
       return { ...prev, [catKey]: cat };
     });
-    // Reset side when item goes to 0
-    if (catKey === "secondi") {
-      setSides((prev) => {
-        const cur = quantities[catKey]?.[itemId] || 0;
-        const after = Math.max(0, Math.min(99, cur + delta));
-        if (after === 0) {
-          const { [itemId]: _drop, ...rest } = prev;
-          return rest;
-        }
-        if (!prev[itemId]) return { ...prev, [itemId]: "NONE" };
-        return prev;
-      });
-    }
+  };
+
+  const changeSecondoQty = (itemId: string, variant: "INS" | "CONT" | "NONE", delta: number) => {
+    setSecondi((prev) => {
+      const cur = prev[itemId] || { INS: 0, CONT: 0, NONE: 0 };
+      const nextVal = Math.max(0, Math.min(99, cur[variant] + delta));
+      const next = { ...cur, [variant]: nextVal };
+      if (next.INS === 0 && next.CONT === 0 && next.NONE === 0) {
+        const { [itemId]: _drop, ...rest } = prev;
+        return rest;
+      }
+      return { ...prev, [itemId]: next };
+    });
   };
 
   // Identify Insalata vs Contorno del giorno from the "contorni" category.
@@ -87,16 +88,19 @@ export default function OrderScreen() {
   }, [menu]);
 
   const setSide = (itemId: string, value: "INS" | "CONT" | "NONE") => {
-    setSides((prev) => ({ ...prev, [itemId]: value }));
+    // legacy helper kept for backwards compat; unused now
+    void itemId; void value;
   };
 
   const totals = useMemo(() => {
     let dishes = 0;
-    Object.values(quantities).forEach((cat) => {
-      Object.values(cat).forEach((q) => { dishes += q; });
+    Object.entries(quantities).forEach(([catKey, m]) => {
+      if (catKey === "secondi") return; // counted from secondi map
+      Object.values(m).forEach((q) => { dishes += q; });
     });
+    Object.values(secondi).forEach((v) => { dishes += v.INS + v.CONT + v.NONE; });
     return { dishes };
-  }, [quantities]);
+  }, [quantities, secondi]);
 
   const submit = async () => {
     setErrorMsg(null);
@@ -107,7 +111,7 @@ export default function OrderScreen() {
     setSubmitting(true);
     try {
       const items: any[] = [];
-      const skipCat = (k: string) => k === "contorni"; // contorni are sent through `side`
+      const skipCat = (k: string) => k === "contorni" || k === "secondi";
       const allCats = [...menu.categories, ...(menu.kids_menu?.categories || [])];
       allCats.forEach((cat: any) => {
         if (skipCat(cat.key)) return;
@@ -115,27 +119,44 @@ export default function OrderScreen() {
         Object.entries(cQ).forEach(([id, qty]) => {
           const found = cat.items.find((i: any) => i.id === id);
           if (found && qty > 0) {
-            const payload: any = {
+            items.push({
               item_id: id,
               category_key: cat.key,
               name_it: found.name.it,
               short_it: found.short_it || found.name.it.split(" ")[0],
               quantity: qty,
-            };
-            if (cat.key === "secondi") {
-              const choice = sides[id];
-              if (choice === "INS" && sideOptions.ins) {
-                payload.side = "INS";
-                payload.side_name_it = sideOptions.ins.name.it;
-              } else if (choice === "CONT" && sideOptions.cont) {
-                payload.side = "CONT";
-                payload.side_name_it = sideOptions.cont.name.it;
-              }
-            }
-            items.push(payload);
+            });
           }
         });
       });
+      // Secondi: explode into one entry per side variant.
+      const secondiCat = menu.categories.find((c: any) => c.key === "secondi");
+      if (secondiCat) {
+        for (const [itemId, splits] of Object.entries(secondi)) {
+          const found = secondiCat.items.find((i: any) => i.id === itemId);
+          if (!found) continue;
+          const variants: ("INS" | "CONT" | "NONE")[] = ["INS", "CONT", "NONE"];
+          for (const v of variants) {
+            const q = splits[v];
+            if (!q || q <= 0) continue;
+            const payload: any = {
+              item_id: itemId,
+              category_key: "secondi",
+              name_it: found.name.it,
+              short_it: found.short_it || found.name.it.split(" ")[0],
+              quantity: q,
+            };
+            if (v === "INS" && sideOptions.ins) {
+              payload.side = "INS";
+              payload.side_name_it = sideOptions.ins.name.it;
+            } else if (v === "CONT" && sideOptions.cont) {
+              payload.side = "CONT";
+              payload.side_name_it = sideOptions.cont.name.it;
+            }
+            items.push(payload);
+          }
+        }
+      }
       const created = await api.createOrder({
         table_number: table.trim(),
         room_number: room.trim(),
@@ -155,11 +176,63 @@ export default function OrderScreen() {
   }
 
   const renderItem = (cat: any, it: any, opts: { kids?: boolean } = {}) => {
+    // Secondi get a special 3-line renderer (INS / CONT / no-side counters).
+    if (cat.key === "secondi") {
+      const splits = secondi[it.id] || { INS: 0, CONT: 0, NONE: 0 };
+      const total = splits.INS + splits.CONT + splits.NONE;
+      const isOn = total > 0;
+      return (
+        <View key={it.id} style={[styles.item, isOn && styles.itemOn]} testID={`dish-${it.id}`}>
+          <View style={{ marginBottom: 8 }}>
+            <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
+            {it.allergens?.length ? (
+              <View style={styles.allergRow}>
+                {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
+              </View>
+            ) : null}
+          </View>
+          {(["INS", "CONT", "NONE"] as const).map((variant) => {
+            const label = variant === "INS"
+              ? `con ${sideOptions.ins ? pickLocale(sideOptions.ins.name, lang) : "Insalata"}`
+              : variant === "CONT"
+                ? `con ${sideOptions.cont ? pickLocale(sideOptions.cont.name, lang) : "Contorno"}`
+                : (lang === "it" ? "senza contorno" : lang === "en" ? "no side" : "ohne Beilage");
+            // Hide the variant row if the option doesn't exist for this menu (e.g. no INS).
+            if (variant === "INS" && !sideOptions.ins) return null;
+            if (variant === "CONT" && !sideOptions.cont) return null;
+            const q = splits[variant];
+            return (
+              <View key={variant} style={styles.variantRow} testID={`secondo-${it.id}-${variant}`}>
+                <Text style={styles.variantLabel}>{label}</Text>
+                <View style={styles.qtyControls}>
+                  <TouchableOpacity
+                    testID={`qty-minus-${it.id}-${variant}`}
+                    onPress={() => changeSecondoQty(it.id, variant, -1)}
+                    disabled={q === 0}
+                    style={[styles.qtyBtn, q === 0 && styles.qtyBtnDisabled]}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="remove" size={18} color={q === 0 ? COLORS.textMuted : COLORS.primary} />
+                  </TouchableOpacity>
+                  <Text style={[styles.qtyValue, q > 0 && styles.qtyValueOn]} testID={`qty-value-${it.id}-${variant}`}>{q}</Text>
+                  <TouchableOpacity
+                    testID={`qty-plus-${it.id}-${variant}`}
+                    onPress={() => changeSecondoQty(it.id, variant, +1)}
+                    style={styles.qtyBtn}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="add" size={18} color={COLORS.primary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          })}
+        </View>
+      );
+    }
+
     const qty = quantities[cat.key]?.[it.id] || 0;
     const isOn = qty > 0;
-    const isSecondi = cat.key === "secondi";
-    const sideChoice = sides[it.id] || "NONE";
-
     return (
       <View key={it.id} style={[styles.item, isOn && (opts.kids ? styles.itemOnKids : styles.itemOn)]} testID={`dish-${it.id}`}>
         <View style={styles.itemRow}>
@@ -192,46 +265,6 @@ export default function OrderScreen() {
             </TouchableOpacity>
           </View>
         </View>
-
-        {/* Side selector for secondi when picked */}
-        {isSecondi && isOn ? (
-          <View style={styles.sideRow} testID={`side-${it.id}`}>
-            <Text style={styles.sideLabel}>Contorno:</Text>
-            <View style={styles.sideChoices}>
-              {sideOptions.ins ? (
-                <TouchableOpacity
-                  testID={`side-${it.id}-ins`}
-                  style={[styles.sideChip, sideChoice === "INS" && styles.sideChipOn]}
-                  onPress={() => setSide(it.id, "INS")}
-                >
-                  <Text style={[styles.sideChipTxt, sideChoice === "INS" && styles.sideChipTxtOn]} numberOfLines={1}>
-                    {pickLocale(sideOptions.ins.name, lang)}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              {sideOptions.cont ? (
-                <TouchableOpacity
-                  testID={`side-${it.id}-cont`}
-                  style={[styles.sideChip, sideChoice === "CONT" && styles.sideChipOn]}
-                  onPress={() => setSide(it.id, "CONT")}
-                >
-                  <Text style={[styles.sideChipTxt, sideChoice === "CONT" && styles.sideChipTxtOn]} numberOfLines={1}>
-                    {pickLocale(sideOptions.cont.name, lang)}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-              <TouchableOpacity
-                testID={`side-${it.id}-none`}
-                style={[styles.sideChip, sideChoice === "NONE" && styles.sideChipOn]}
-                onPress={() => setSide(it.id, "NONE")}
-              >
-                <Text style={[styles.sideChipTxt, sideChoice === "NONE" && styles.sideChipTxtOn]} numberOfLines={1}>
-                  {lang === "it" ? "Niente" : lang === "en" ? "None" : "Keines"}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        ) : null}
       </View>
     );
   };
@@ -327,6 +360,8 @@ const styles = StyleSheet.create({
   qtyValueOn: { color: COLORS.primary, fontSize: 18 },
   qtyValueOnKids: { color: COLORS.secondary, fontSize: 18 },
   sideRow: { marginTop: SPACING.sm, paddingTop: SPACING.sm, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
+  variantRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
+  variantLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500", paddingRight: SPACING.sm },
   sideLabel: { fontSize: 11, color: COLORS.textMuted, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 6 },
   sideChoices: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   sideChip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: RADII.full, borderWidth: 1, borderColor: COLORS.border, backgroundColor: COLORS.surface, flexShrink: 0 },
