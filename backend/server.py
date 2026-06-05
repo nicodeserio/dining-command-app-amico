@@ -742,7 +742,6 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
                 "qty": int(it.get("quantity", 1) or 1),
                 "side": it.get("side"),
                 "side_name": it.get("side_name_it"),
-                "allergens": allergen_by_id.get(it.get("item_id"), []),
             }
             groups.setdefault(cat, []).append(line)
         sections = []

@@ -44,6 +44,7 @@ export default function OrderScreen() {
   const previewDay = day != null ? Math.max(0, Math.min(6, Number(day))) : null;
   const [menu, setMenu] = useState<any>(null);
   const [loading, setLoading] = useState(true);
+  const [allergenLegend, setAllergenLegend] = useState<any[]>([]);
   const [quantities, setQuantities] = useState<Quantities>({});
   const [secondi, setSecondi] = useState<SecondiQty>({});
   // For mare/terra days: independent count per variant key (Mare AND Terra together allowed)
@@ -69,6 +70,11 @@ export default function OrderScreen() {
       } finally {
         setLoading(false);
       }
+      // Fetch allergen legend (best-effort)
+      try {
+        const al = await api.getAllergens();
+        setAllergenLegend(al.allergens || []);
+      } catch {}
     })();
   }, [previewDay]);
 
@@ -594,6 +600,24 @@ export default function OrderScreen() {
           ) : null}
 
           {errorMsg && !alertVisible ? <Text style={styles.err}>{errorMsg}</Text> : null}
+
+          {/* Legenda allergeni */}
+          {allergenLegend.length > 0 ? (
+            <View style={styles.legendBox}>
+              <Text style={styles.legendTitle}>Legenda allergeni</Text>
+              <View style={styles.legendGrid}>
+                {allergenLegend.map((a: any) => (
+                  <View key={a.code} style={styles.legendRow}>
+                    <View style={styles.legendBadge}><Text style={styles.legendBadgeTxt}>{a.code}</Text></View>
+                    <Text style={styles.legendLabel}>{a[lang] || a.it}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.legendNote}>
+                * Alcuni prodotti potrebbero essere stati congelati all'origine o all'arrivo.
+              </Text>
+            </View>
+          ) : null}
         </ScrollView>
 
         <SafeAreaView edges={["bottom"]} style={styles.submitWrap}>
@@ -744,4 +768,12 @@ const styles = StyleSheet.create({
   alertMsg: { fontSize: 15, color: COLORS.textMain, textAlign: "center", marginTop: SPACING.sm, lineHeight: 22 },
   alertBtn: { marginTop: SPACING.lg, backgroundColor: COLORS.error, paddingVertical: 14, paddingHorizontal: 36, borderRadius: RADII.full, minWidth: 200, alignItems: "center" },
   alertBtnTxt: { color: "#fff", fontWeight: "800", fontSize: 16, letterSpacing: 0.5 },
+  legendBox: { marginTop: SPACING.xl, padding: SPACING.md, borderRadius: RADII.md, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary },
+  legendTitle: { fontFamily: FONTS.heading, fontSize: 15, fontWeight: "800", color: COLORS.textMain, marginBottom: SPACING.sm, textAlign: "center", textTransform: "uppercase", letterSpacing: 1 },
+  legendGrid: { flexDirection: "row", flexWrap: "wrap" },
+  legendRow: { flexDirection: "row", alignItems: "center", width: "50%", paddingVertical: 4, paddingRight: 8 },
+  legendBadge: { minWidth: 28, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: COLORS.secondary, marginRight: 8, alignItems: "center" },
+  legendBadgeTxt: { fontSize: 11, fontWeight: "800", color: "#fff" },
+  legendLabel: { fontSize: 12, color: COLORS.textMain, flex: 1, fontWeight: "500" },
+  legendNote: { marginTop: SPACING.sm, fontSize: 11, fontStyle: "italic", color: COLORS.textMuted, textAlign: "center" },
 });

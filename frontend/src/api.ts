@@ -59,6 +59,7 @@ export const api = {
   me: () => request<{ email: string; role: string }>("/auth/me", { auth: true }),
   // Public
   todayMenu: () => request<any>("/menus/today"),
+  getAllergens: () => request<{ allergens: any[]; frozen_note: any }>("/meta/allergens"),
   getMenuByDay: (day: number) => request<any>(`/menus/${day}`),
   hotelInfo: () => request<any>("/meta/info"),
   createOrder: (payload: any) => request<any>("/orders", { method: "POST", body: payload }),
