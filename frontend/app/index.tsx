@@ -14,9 +14,18 @@ import { LangSwitcher, pickLocale, useT } from "@/src/ui";
 const LOGO = require("../assets/images/logo.jpg");
 
 const DISCLAIMER = {
-  it: "Non disponiamo di cucina specializzata per vegetariani, vegani, celiaci, intolleranti al lattosio, al glutine ed intolleranze ed allergie di vario genere come aglio, cipolla, prezzemolo ecc. Per la Vostra sicurezza alimentare, l'Hotel Delfino non si assume nessuna responsabilità in caso di contaminazioni e nessuna pietanza, verrà modificata.",
-  en: "We do not have a kitchen specialized for vegetarians, vegans, celiacs, lactose or gluten intolerants and other intolerances or allergies (garlic, onion, parsley, etc.). For your food safety, Hotel Delfino takes no responsibility in case of contamination and no dish will be modified.",
-  de: "Wir verfügen über keine spezialisierte Küche für Vegetarier, Veganer, Zöliakiebetroffene, Laktose- oder Glutenintolerante und sonstige Unverträglichkeiten oder Allergien (Knoblauch, Zwiebel, Petersilie usw.). Zu Ihrer Sicherheit übernimmt das Hotel Delfino keine Verantwortung für Kontaminationen und kein Gericht wird abgeändert.",
+  it: [
+    "Non disponiamo di cucina specializzata per vegetariani, vegani, celiaci, intolleranti al lattosio, al glutine ed intolleranze ed allergie di vario genere come aglio, cipolla, prezzemolo ecc.",
+    "Per la Vostra sicurezza alimentare, l'Hotel Delfino non si assume nessuna responsabilità in caso di contaminazioni e nessuna pietanza, verrà modificata.",
+  ],
+  en: [
+    "We do not have a kitchen specialized for vegetarians, vegans, celiacs, lactose or gluten intolerants and other intolerances or allergies (garlic, onion, parsley, etc.).",
+    "For your food safety, Hotel Delfino takes no responsibility in case of contamination and no dish will be modified.",
+  ],
+  de: [
+    "Wir verfügen über keine spezialisierte Küche für Vegetarier, Veganer, Zöliakiebetroffene, Laktose- oder Glutenintolerante und sonstige Unverträglichkeiten oder Allergien (Knoblauch, Zwiebel, Petersilie usw.).",
+    "Zu Ihrer Sicherheit übernimmt das Hotel Delfino keine Verantwortung für Kontaminationen und kein Gericht wird abgeändert.",
+  ],
 };
 
 export default function GuestHome() {
@@ -73,12 +82,17 @@ export default function GuestHome() {
         <Text style={styles.time}>
           {dow === 3
             ? "Ore 20:00"
-            : "Ore 19:45 · ingresso gradito entro le 20:30"}
+            : "Ore 19:45"}
         </Text>
+        {dow !== 3 ? (
+          <Text style={styles.timeSub}>ingresso gradito entro le 20:30</Text>
+        ) : null}
 
         <View style={styles.disclaimer}>
-          <Ionicons name="information-circle-outline" size={18} color={COLORS.secondary} style={{ marginBottom: 6 }} />
-          <Text style={styles.disclaimerTxt}>{DISCLAIMER[lang]}</Text>
+          <Ionicons name="information-circle-outline" size={22} color={COLORS.secondary} style={{ marginBottom: 8 }} />
+          {DISCLAIMER[lang].map((p: string, i: number) => (
+            <Text key={i} style={[styles.disclaimerTxt, i > 0 && { marginTop: SPACING.sm }]}>{p}</Text>
+          ))}
         </View>
       </ScrollView>
 
@@ -104,9 +118,10 @@ const styles = StyleSheet.create({
   hotel: { fontFamily: FONTS.heading, fontSize: 16, fontWeight: "700", color: COLORS.textMain, letterSpacing: 2, textAlign: "center", marginBottom: SPACING.xl },
   menuLabel: { fontSize: 12, fontWeight: "700", color: COLORS.textMuted, textTransform: "uppercase", letterSpacing: 2 },
   day: { fontFamily: FONTS.heading, fontSize: 24, fontWeight: "700", color: COLORS.primary, textAlign: "center", marginTop: 6 },
-  time: { fontSize: 13, color: COLORS.textMuted, fontWeight: "600", textAlign: "center", marginTop: 6, marginBottom: SPACING.xl },
-  disclaimer: { padding: SPACING.md, borderRadius: RADII.md, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary, alignItems: "center", marginTop: SPACING.md },
-  disclaimerTxt: { fontSize: 12, color: COLORS.textMain, textAlign: "center", lineHeight: 18 },
+  time: { fontFamily: FONTS.heading, fontSize: 22, color: COLORS.textMain, fontWeight: "800", textAlign: "center", marginTop: 10, letterSpacing: 0.5 },
+  timeSub: { fontSize: 15, color: COLORS.textMuted, fontWeight: "600", textAlign: "center", marginTop: 4, marginBottom: SPACING.xl, fontStyle: "italic" },
+  disclaimer: { padding: SPACING.lg, borderRadius: RADII.md, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary, alignItems: "center", marginTop: SPACING.md },
+  disclaimerTxt: { fontSize: 14, color: COLORS.textMain, textAlign: "center", lineHeight: 21, fontWeight: "500" },
   ctaWrap: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: SPACING.md, paddingBottom: SPACING.sm },
   cta: { backgroundColor: COLORS.primary, paddingVertical: 16, paddingHorizontal: 24, borderRadius: RADII.full, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 10, shadowColor: "#000", shadowOpacity: 0.2, shadowOffset: { width: 0, height: 6 }, shadowRadius: 10, elevation: 6 },
   ctaTxt: { color: "#fff", fontWeight: "700", fontSize: 16 },
