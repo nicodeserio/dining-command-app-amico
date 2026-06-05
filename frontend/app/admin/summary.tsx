@@ -69,10 +69,25 @@ export default function DailySummary() {
         <View style={{ width: 130, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
           <Button testID="summary-load-btn" label="Calcola" onPress={load} loading={loading} fullWidth />
         </View>
+        <View style={{ width: 130, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
+          <Button
+            testID="summary-print-kitchen-btn"
+            label="🖨 In cucina"
+            onPress={async () => {
+              try {
+                await api.printSummary(date);
+                alert("Riepilogo inviato in stampa.");
+              } catch (e: any) {
+                alert("Errore: " + String(e?.message || e));
+              }
+            }}
+            fullWidth
+          />
+        </View>
         <View style={{ width: 110, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
           <Button
             testID="summary-print-btn"
-            label="Stampa"
+            label="Stampa PC"
             variant="secondary"
             onPress={() => {
               if (Platform.OS === "web") {

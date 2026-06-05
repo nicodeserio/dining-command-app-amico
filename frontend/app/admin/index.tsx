@@ -93,6 +93,9 @@ export default function AdminOrders() {
           <TouchableOpacity testID="nav-preview-btn" onPress={() => router.push("/admin/preview")} style={styles.headerBtn}>
             <Ionicons name="eye-outline" size={20} color={COLORS.primary} />
           </TouchableOpacity>
+          <TouchableOpacity testID="nav-printer-btn" onPress={() => router.push("/admin/printer")} style={styles.headerBtn}>
+            <Ionicons name="print-outline" size={20} color={COLORS.primary} />
+          </TouchableOpacity>
           <TouchableOpacity testID="nav-summary-btn" onPress={() => router.push("/admin/summary")} style={styles.headerBtn}>
             <Ionicons name="stats-chart-outline" size={20} color={COLORS.primary} />
           </TouchableOpacity>

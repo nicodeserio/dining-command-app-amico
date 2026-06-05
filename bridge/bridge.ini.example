@@ -1,0 +1,9 @@
+[bridge]
+# URL pubblico dell'app Emergent (terminare con /api)
+api_base = https://CAMBIA-CON-URL-EMERGENT/api
+
+# Token bridge (copialo dal pannello Admin → Stampante → Token bridge)
+token = INSERISCI_TOKEN_QUI
+
+# Intervallo di polling in secondi (consigliato 3)
+poll_interval = 3

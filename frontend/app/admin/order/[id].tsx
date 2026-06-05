@@ -119,6 +119,16 @@ export default function OrderDetail() {
     }
   };
 
+  const reprintNow = async () => {
+    setToast(null);
+    try {
+      await api.reprintOrder(String(id));
+      setToast("Ristampa in coda. La stampante riceverà la comanda a breve.");
+    } catch (e: any) {
+      setToast(e?.message || "Errore ristampa");
+    }
+  };
+
   if (loading) {
     return <View style={styles.center}><ActivityIndicator color={COLORS.primary} size="large" /></View>;
   }
@@ -201,7 +211,8 @@ export default function OrderDetail() {
 
         {/* Actions */}
         <View style={{ gap: SPACING.sm, marginTop: SPACING.md }}>
-          <Button testID="download-pdf-btn" label={tt("download_pdf")} onPress={openPdfWeb} fullWidth />
+          <Button testID="reprint-btn" label="🖨  Ristampa in cucina" onPress={reprintNow} fullWidth />
+          <Button testID="download-pdf-btn" label={tt("download_pdf")} onPress={openPdfWeb} variant="secondary" fullWidth />
           <Button testID="share-btn" label={tt("share")} onPress={shareNative} variant="secondary" fullWidth />
         </View>
 

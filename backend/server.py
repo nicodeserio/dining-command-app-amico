@@ -165,12 +165,24 @@ class SettingsModel(BaseModel):
     hotel_name: str = HOTEL_NAME
     printer_email: str = ""
     guest_app_url: str = ""
+    # Network printer (Xprinter POS-80 / Epson TM-U220 / any ESC-POS over LAN)
+    printer_ip: str = ""
+    printer_port: int = 9100
+    printer_copies: int = 2
+    printer_enabled: bool = False
+    # Token used by the bridge running at the restaurant to authenticate
+    bridge_token: str = ""
 
 
 class SettingsUpdate(BaseModel):
     hotel_name: Optional[str] = None
     printer_email: Optional[str] = None
     guest_app_url: Optional[str] = None
+    printer_ip: Optional[str] = None
+    printer_port: Optional[int] = None
+    printer_copies: Optional[int] = None
+    printer_enabled: Optional[bool] = None
+    bridge_token: Optional[str] = None
 
 
 class EmailRequest(BaseModel):
@@ -276,7 +288,30 @@ async def on_startup() -> None:
             "hotel_name": HOTEL_NAME,
             "printer_email": "",
             "guest_app_url": os.environ.get("EXPO_PUBLIC_BACKEND_URL", ""),
+            "printer_ip": "192.168.1.9",
+            "printer_port": 9100,
+            "printer_copies": 2,
+            "printer_enabled": False,
+            "bridge_token": uuid.uuid4().hex,  # secret used by the LAN bridge
         })
+    else:
+        # Make sure printer fields exist on settings created by previous versions
+        await db.settings.update_one(
+            {"_id": "main"},
+            {"$setOnInsert": {"_id": "main"}, "$set": {}},
+        )
+        existing = await db.settings.find_one({"_id": "main"}) or {}
+        defaults = {
+            "printer_ip": "192.168.1.9",
+            "printer_port": 9100,
+            "printer_copies": 2,
+            "printer_enabled": False,
+        }
+        missing = {k: v for k, v in defaults.items() if k not in existing}
+        if "bridge_token" not in existing:
+            missing["bridge_token"] = uuid.uuid4().hex
+        if missing:
+            await db.settings.update_one({"_id": "main"}, {"$set": missing})
 
     # Seed kids menu (single doc, used every day)
     if not await db.kids_menu.find_one({"_id": "main"}):
@@ -318,8 +353,12 @@ async def get_allergens() -> dict:
 
 @api.get("/meta/info")
 async def get_hotel_info() -> dict:
-    s = await db.settings.find_one({"_id": "main"}, {"_id": 0})
-    return s or {"hotel_name": HOTEL_NAME, "printer_email": "", "guest_app_url": ""}
+    s = await db.settings.find_one({"_id": "main"}, {"_id": 0}) or {}
+    # Public endpoint → keep only safe fields
+    return {
+        "hotel_name": s.get("hotel_name", HOTEL_NAME),
+        "guest_app_url": s.get("guest_app_url", ""),
+    }
 
 
 # ---------- Menus ----------
@@ -414,6 +453,11 @@ async def create_order(body: OrderCreate) -> dict:
         "emailed_at": None,
     }
     await db.orders.insert_one(doc)
+    # Enqueue automatic print to LAN bridge (if enabled in settings)
+    try:
+        await _enqueue_print_job("order", order_id)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("enqueue_print_job failed: %s", e)
     doc.pop("_id", None)
     return doc
 
@@ -644,6 +688,289 @@ async def email_order(order_id: str, body: EmailRequest, _=Depends(get_current_a
         {"$set": {"emailed_at": datetime.now(timezone.utc).isoformat(), "status": "sent"}},
     )
     return {"ok": True, "to": to_email}
+
+
+# ---------- Print queue & bridge ----------
+
+async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
+    """Return a structured payload that the LAN bridge will convert to ESC/POS."""
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    hotel_name = settings.get("hotel_name") or HOTEL_NAME
+    if kind == "order":
+        order = await db.orders.find_one({"id": ref_id}, {"_id": 0})
+        if not order:
+            return None
+        dow = int(order.get("day_of_week", 0))
+        # Group items by category and pre-format short names
+        cat_order = ["antipasto", "primi", "secondi", "kids_primi", "kids_secondi", "kids_freddi", "dolce"]
+        cat_labels = {
+            "antipasto": "ANTIPASTO",
+            "primi": "PRIMI",
+            "secondi": "SECONDI",
+            "kids_primi": "BAMBINI PRIMI",
+            "kids_secondi": "BAMBINI SECONDI",
+            "kids_freddi": "BAMBINI FREDDI",
+            "dolce": "DOLCE / FRUTTA",
+        }
+        groups: dict = {k: [] for k in cat_order}
+        for it in order.get("items", []):
+            cat = it.get("category_key", "")
+            if cat not in groups:
+                groups.setdefault(cat, [])
+                cat_labels.setdefault(cat, cat.upper())
+                cat_order.append(cat) if cat not in cat_order else None
+            is_kid = cat.startswith("kids_")
+            name = (it.get("name_it") if is_kid else (it.get("short_it") or it.get("name_it"))) or ""
+            line = {
+                "name": name,
+                "qty": int(it.get("quantity", 1) or 1),
+                "side": it.get("side"),
+                "side_name": it.get("side_name_it"),
+            }
+            groups.setdefault(cat, []).append(line)
+        sections = []
+        for cat in cat_order:
+            rows = groups.get(cat) or []
+            if not rows:
+                continue
+            sections.append({"label": cat_labels.get(cat, cat.upper()), "rows": rows})
+        return {
+            "kind": "order",
+            "hotel_name": hotel_name,
+            "title": "COMANDA",
+            "room": str(order.get("room_number") or "").strip(),
+            "table": str(order.get("table_number") or "").strip(),
+            "menu_title": order.get("menu_title_it") or "",
+            "day_of_week": dow,
+            "created_at": order.get("created_at"),
+            "sections": sections,
+            "notes": order.get("notes") or "",
+        }
+    if kind == "summary":
+        # ref_id is the date (YYYY-MM-DD)
+        summary = await orders_summary(ref_id, _=None) if False else None  # noqa: F841
+        # Avoid the auth dependency: recompute inline
+        cursor = db.orders.find({"created_at": {"$regex": f"^{ref_id}"}}, {"_id": 0})
+        orders = await cursor.to_list(length=10000)
+        kids_to_adult = {"kids_primi": "primi", "kids_secondi": "secondi", "kids_freddi": "secondi"}
+        sec_labels = {"antipasto": "ANTIPASTO", "primi": "PRIMI", "secondi": "SECONDI", "dolce": "DOLCE"}
+        sec_order = ["antipasto", "primi", "secondi", "dolce"]
+        sections_map: dict = {k: {} for k in sec_order}
+        total_orders = len(orders)
+        total_dishes = 0
+        for o in orders:
+            for it in o.get("items", []):
+                cat = it.get("category_key", "")
+                cat = kids_to_adult.get(cat, cat)
+                if cat not in sections_map:
+                    continue
+                is_kid = (it.get("category_key") or "").startswith("kids_")
+                name = (it.get("name_it") if is_kid else (it.get("short_it") or it.get("name_it"))) or ""
+                qv = int(it.get("quantity", 1) or 1)
+                row = sections_map[cat].setdefault(name, {"qty": 0})
+                row["qty"] += qv
+                total_dishes += qv
+        sections_out = []
+        for key in sec_order:
+            rows = [{"name": n, "qty": v["qty"]} for n, v in sections_map[key].items()]
+            rows.sort(key=lambda r: (-r["qty"], r["name"]))
+            if rows:
+                sections_out.append({"label": sec_labels[key], "rows": rows})
+        return {
+            "kind": "summary",
+            "hotel_name": hotel_name,
+            "title": "RIEPILOGO GIORNATA",
+            "date": ref_id,
+            "total_orders": total_orders,
+            "total_dishes": total_dishes,
+            "sections": sections_out,
+        }
+    if kind == "test":
+        return {
+            "kind": "test",
+            "hotel_name": hotel_name,
+            "title": "TEST STAMPA",
+            "message": "Connessione bridge OK. Buon servizio!",
+        }
+    return None
+
+
+async def _enqueue_print_job(kind: str, ref_id: str) -> Optional[str]:
+    """Insert a print_job document. Returns job id or None if printer disabled."""
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    if not settings.get("printer_enabled"):
+        return None
+    payload = await _build_print_payload(kind, ref_id)
+    if not payload:
+        return None
+    copies = int(settings.get("printer_copies") or 1)
+    job_id = str(uuid.uuid4())
+    await db.print_jobs.insert_one({
+        "_id": job_id,
+        "id": job_id,
+        "kind": kind,
+        "ref_id": ref_id,
+        "status": "pending",
+        "copies": copies,
+        "payload": payload,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "tries": 0,
+        "last_error": None,
+    })
+    return job_id
+
+
+def _check_bridge_token(token: Optional[str], settings: dict) -> None:
+    expected = (settings or {}).get("bridge_token") or ""
+    if not expected or not token or token != expected:
+        raise HTTPException(status_code=401, detail="Bridge token non valido")
+
+
+@api.get("/print/next")
+async def bridge_next_job(token: str = Query(...)) -> dict:
+    """Bridge polls this endpoint every few seconds to fetch the next pending job."""
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    _check_bridge_token(token, settings)
+    job = await db.print_jobs.find_one_and_update(
+        {"status": "pending"},
+        {"$set": {"status": "in_progress", "picked_at": datetime.now(timezone.utc).isoformat()}, "$inc": {"tries": 1}},
+        sort=[("created_at", 1)],
+        projection={"_id": 0},
+    )
+    if not job:
+        # Return empty payload + printer settings so the bridge can stay in sync
+        return {
+            "job": None,
+            "printer_ip": settings.get("printer_ip") or "",
+            "printer_port": int(settings.get("printer_port") or 9100),
+        }
+    return {
+        "job": job,
+        "printer_ip": settings.get("printer_ip") or "",
+        "printer_port": int(settings.get("printer_port") or 9100),
+    }
+
+
+class BridgeAck(BaseModel):
+    success: bool
+    error: Optional[str] = None
+
+
+@api.post("/print/{job_id}/ack")
+async def bridge_ack_job(job_id: str, body: BridgeAck, token: str = Query(...)) -> dict:
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    _check_bridge_token(token, settings)
+    if body.success:
+        await db.print_jobs.update_one(
+            {"id": job_id},
+            {"$set": {"status": "printed", "printed_at": datetime.now(timezone.utc).isoformat(), "last_error": None}},
+        )
+    else:
+        # If failed and tries < 5 → back to pending so it retries.
+        job = await db.print_jobs.find_one({"id": job_id})
+        tries = int((job or {}).get("tries", 0))
+        new_status = "pending" if tries < 5 else "failed"
+        await db.print_jobs.update_one(
+            {"id": job_id},
+            {"$set": {"status": new_status, "last_error": (body.error or "Stampa fallita")[:200]}},
+        )
+    return {"ok": True}
+
+
+@api.post("/admin/print/test")
+async def admin_print_test(_=Depends(get_current_admin)) -> dict:
+    # Always enqueue even if disabled; the bridge fetches by token so this lets you verify the bridge link
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    payload = await _build_print_payload("test", "test")
+    if not payload:
+        raise HTTPException(status_code=500, detail="Impossibile creare payload di test")
+    job_id = str(uuid.uuid4())
+    await db.print_jobs.insert_one({
+        "_id": job_id,
+        "id": job_id,
+        "kind": "test",
+        "ref_id": "test",
+        "status": "pending",
+        "copies": int(settings.get("printer_copies") or 1),
+        "payload": payload,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "tries": 0,
+        "last_error": None,
+    })
+    return {"job_id": job_id, "status": "queued"}
+
+
+@api.post("/admin/orders/{order_id}/print")
+async def admin_reprint_order(order_id: str, _=Depends(get_current_admin)) -> dict:
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    payload = await _build_print_payload("order", order_id)
+    if not payload:
+        raise HTTPException(status_code=404, detail="Ordine non trovato")
+    job_id = str(uuid.uuid4())
+    await db.print_jobs.insert_one({
+        "_id": job_id,
+        "id": job_id,
+        "kind": "order",
+        "ref_id": order_id,
+        "status": "pending",
+        "copies": int(settings.get("printer_copies") or 1),
+        "payload": payload,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "tries": 0,
+        "last_error": None,
+    })
+    return {"job_id": job_id, "status": "queued"}
+
+
+@api.post("/admin/print/summary/{date}")
+async def admin_print_summary(date: str, _=Depends(get_current_admin)) -> dict:
+    settings = await db.settings.find_one({"_id": "main"}) or {}
+    payload = await _build_print_payload("summary", date)
+    if not payload:
+        raise HTTPException(status_code=404, detail="Nessun ordine per quella data")
+    job_id = str(uuid.uuid4())
+    await db.print_jobs.insert_one({
+        "_id": job_id,
+        "id": job_id,
+        "kind": "summary",
+        "ref_id": date,
+        "status": "pending",
+        "copies": int(settings.get("printer_copies") or 1),
+        "payload": payload,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "tries": 0,
+        "last_error": None,
+    })
+    return {"job_id": job_id, "status": "queued"}
+
+
+@api.get("/admin/print/status")
+async def admin_print_status(_=Depends(get_current_admin)) -> dict:
+    """Quick health view for the admin UI."""
+    pending = await db.print_jobs.count_documents({"status": "pending"})
+    in_progress = await db.print_jobs.count_documents({"status": "in_progress"})
+    failed = await db.print_jobs.count_documents({"status": "failed"})
+    last_printed = await db.print_jobs.find_one(
+        {"status": "printed"},
+        sort=[("printed_at", -1)],
+        projection={"_id": 0, "id": 1, "kind": 1, "printed_at": 1},
+    )
+    last_failed = await db.print_jobs.find_one(
+        {"status": "failed"},
+        sort=[("created_at", -1)],
+        projection={"_id": 0, "id": 1, "kind": 1, "last_error": 1, "created_at": 1},
+    )
+    # Recent jobs (last 10) for visibility
+    recent_cursor = db.print_jobs.find({}, {"_id": 0, "id": 1, "kind": 1, "status": 1, "created_at": 1, "printed_at": 1, "last_error": 1, "tries": 1}).sort("created_at", -1).limit(10)
+    recent = await recent_cursor.to_list(length=10)
+    return {
+        "pending": pending,
+        "in_progress": in_progress,
+        "failed": failed,
+        "last_printed": last_printed,
+        "last_failed": last_failed,
+        "recent": recent,
+    }
 
 
 # ---------- Settings ----------

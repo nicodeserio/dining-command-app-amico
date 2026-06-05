@@ -79,6 +79,13 @@ export const api = {
     request<any>(`/admin/menus/${day}`, { method: "PUT", body: payload, auth: true }),
   dailySummary: (date: string) =>
     request<any>(`/orders/summary/${date}`, { auth: true }),
+  // Printing
+  printStatus: () => request<any>("/admin/print/status", { auth: true }),
+  testPrint: () => request<any>("/admin/print/test", { method: "POST", auth: true }),
+  reprintOrder: (id: string) =>
+    request<any>(`/admin/orders/${id}/print`, { method: "POST", auth: true }),
+  printSummary: (date: string) =>
+    request<any>(`/admin/print/summary/${date}`, { method: "POST", auth: true }),
 };
 
 export function pdfUrl(orderId: string, token: string): string {
