@@ -55,20 +55,23 @@ ESC = b"\x1b"
 GS = b"\x1d"
 
 INIT = ESC + b"@"  # initialize
-ALIGN_LEFT = ESC + b"a\x00"
-ALIGN_CENTER = ESC + b"a\x01"
-ALIGN_RIGHT = ESC + b"a\x02"
-BOLD_ON = ESC + b"E\x01"
-BOLD_OFF = ESC + b"E\x00"
-DOUBLE_ON = GS + b"!\x11"  # double width + double height
-DOUBLE_OFF = GS + b"!\x00"
-TRIPLE_ON = GS + b"!\x22"  # 3x width + 3x height for room number
-TRIPLE_OFF = GS + b"!\x00"
-WIDE_ON = GS + b"!\x10"
-WIDE_OFF = GS + b"!\x00"
-CUT = GS + b"V\x00"  # full cut
-PARTIAL_CUT = GS + b"V\x01"
-FEED = lambda n: ESC + b"d" + bytes([max(0, min(255, n))])  # feed n lines
+# Use ASCII '0'/'1' as parameters instead of \x00/\x01 to avoid NUL-byte issues
+# on some printers / interfaces (RCH Print! among others).
+ALIGN_LEFT = ESC + b"a" + b"0"
+ALIGN_CENTER = ESC + b"a" + b"1"
+ALIGN_RIGHT = ESC + b"a" + b"2"
+BOLD_ON = ESC + b"E" + b"1"
+BOLD_OFF = ESC + b"E" + b"0"
+DOUBLE_ON = GS + b"!" + b"\x11"  # double width + double height
+DOUBLE_OFF = INIT  # reset to defaults instead of GS!\x00 (avoid NUL)
+TRIPLE_ON = GS + b"!" + b"\x22"  # 3x width + 3x height for room number
+TRIPLE_OFF = INIT  # reset to defaults (avoid NUL parameter)
+WIDE_ON = GS + b"!" + b"\x10"
+WIDE_OFF = INIT
+# Cut: GS V A n => feed n dots then full cut (no NUL byte)
+CUT = GS + b"V" + b"A" + b"\x40"  # feed 64 dots, then full cut
+PARTIAL_CUT = GS + b"V" + b"B" + b"\x40"
+FEED = lambda n: ESC + b"d" + bytes([max(1, min(255, n))])  # feed n lines (>=1 to avoid NUL)
 LINE = b"\n"
 
 
