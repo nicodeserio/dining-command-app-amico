@@ -1,79 +1,99 @@
 """
-Test diretto stampante - Hotel Delfino
-=======================================
+Test diretto stampante - Hotel Delfino (v2 - safe ESC/POS)
+============================================================
 
-Esegui questo script UNA SOLA VOLTA dal PC del ristorante per verificare
-che la stampante connessa all'RCH Print! (192.168.1.9:9100) stampi
-correttamente i comandi ESC/POS standard.
+Versione con comandi ESC/POS che NON contengono byte zero (\\x00).
+Alcune stampanti hanno problemi con NUL bytes nei parametri.
 
-Uso (Windows):
-  1. Apri il Prompt dei comandi (CMD) o PowerShell
-  2. Vai nella cartella bridge: cd C:\\percorso\\al\\bridge
-  3. Esegui: python test_local.py
-  4. Guarda se la stampante stampa "TEST HOTEL DELFINO"
-
-Se NON stampa nulla:
-  - Stampante spenta? Cavo seriale collegato all'RCH Print!?
-  - L'IP della stampante è davvero 192.168.1.9? (cambia sotto se diverso)
-
-Se stampa CARATTERI STRANI:
-  - La stampante NON capisce ESC/POS (probabilmente è fiscale).
-  - Avvisa il developer per adattare il protocollo.
+Uso (Mac/Linux/Windows):
+  python3 test_local.py
 """
 import socket
 import sys
 import time
 from datetime import datetime
 
-# Configurazione (modifica qui se necessario)
 PRINTER_IP = "192.168.1.9"
 PRINTER_PORT = 9100
-COPIES = 2  # quante copie stampare
+COPIES = 2
 
-# Comandi ESC/POS
+# ESC/POS constants
 ESC = b"\x1b"
 GS = b"\x1d"
+
+# Init — resets the printer to default state
 INIT = ESC + b"@"
-ALIGN_CENTER = ESC + b"a\x01"
-ALIGN_LEFT = ESC + b"a\x00"
-BOLD_ON = ESC + b"E\x01"
-BOLD_OFF = ESC + b"E\x00"
-WIDE_ON = GS + b"!\x11"
-WIDE_OFF = GS + b"!\x00"
-TRIPLE_ON = GS + b"!\x22"
-TRIPLE_OFF = GS + b"!\x00"
-CUT = GS + b"V\x00"
+
+# Alignment: '0'=left, '1'=center, '2'=right (parameter as ASCII char, NO NUL byte)
+ALIGN_LEFT = ESC + b"a" + b"0"
+ALIGN_CENTER = ESC + b"a" + b"1"
+
+# Bold: '0'=off, '1'=on (parameter as ASCII char, NO NUL byte)
+# (ESC E n where LSB of n decides bold; 0x30 has LSB=0, 0x31 has LSB=1)
+BOLD_ON = ESC + b"E" + b"1"
+BOLD_OFF = ESC + b"E" + b"0"
+
+# Size — these all contain real bit-mask values
+DOUBLE = GS + b"!" + b"\x11"  # double width + double height
+TRIPLE = GS + b"!" + b"\x22"  # triple width + triple height
+NORMAL = GS + b"!" + b"\x00"  # normal -- requires NUL byte
+
+# Cut: feed paper (n dots) then full cut. NO NUL byte version:
+# GS V A n => feed n dots then full cut (A = 0x41)
+CUT = GS + b"V" + b"A" + b"\x40"  # feed 64 dots then full cut
 
 
 def build_test_receipt() -> bytes:
+    """Build a clean ESC/POS receipt avoiding NUL bytes where possible."""
     out = bytearray()
+
+    # 1. Reset and center header
     out += INIT
-    out += ALIGN_CENTER + BOLD_ON + WIDE_ON
+    out += ALIGN_CENTER
+    out += BOLD_ON + DOUBLE
     out += b"HOTEL DELFINO\n"
-    out += WIDE_OFF + BOLD_OFF
-    out += b"-- TEST STAMPA --\n"
-    out += ALIGN_LEFT + b"-" * 32 + b"\n"
-    out += BOLD_ON + b"CAMERA: " + BOLD_OFF + TRIPLE_ON + b"204" + TRIPLE_OFF + b"\n"
+    out += INIT  # reset (resets size/bold/align to defaults)
+
+    out += ALIGN_CENTER + BOLD_ON
+    out += b"TEST STAMPA\n"
+    out += INIT  # reset
+
+    out += ALIGN_LEFT
+    out += b"-" * 32 + b"\n"
+
+    # Room
+    out += BOLD_ON + b"CAMERA: " + BOLD_OFF
+    out += TRIPLE + b"204" + INIT + ALIGN_LEFT
+    out += b"\n"
     out += BOLD_ON + b"Tavolo: " + BOLD_OFF + b"7\n"
+
     now = datetime.now().strftime("%d/%m/%Y %H:%M:%S").encode()
     out += b"Ora: " + now + b"\n"
+
     out += b"-" * 32 + b"\n"
+
+    # Sections
     out += BOLD_ON + b"PRIMI\n" + BOLD_OFF
-    out += WIDE_ON + b"Spaghetti pomodoro x 2\n" + WIDE_OFF
-    out += WIDE_ON + b"Tagliatelle ragu   x 1\n" + WIDE_OFF
+    out += DOUBLE + b"Spaghetti pomodoro x 2\n" + INIT + ALIGN_LEFT
+    out += DOUBLE + b"Tagliatelle ragu   x 1\n" + INIT + ALIGN_LEFT
     out += b"\n"
+
     out += BOLD_ON + b"SECONDI\n" + BOLD_OFF
-    out += WIDE_ON + b"Cernia in bellavi x 1\n" + WIDE_OFF
+    out += DOUBLE + b"Cernia bellavista  x 1\n" + INIT + ALIGN_LEFT
     out += b"\n"
-    out += ALIGN_CENTER + b"-- FINE TEST --\n"
-    out += b"\nSe leggi questo\nla stampa funziona!\n\n\n"
+
+    out += ALIGN_CENTER
+    out += b"-- FINE TEST --\n"
+    out += b"\nSe leggi questo,\nla stampa funziona!\n"
+
+    # Feed paper and cut (with no NUL byte)
     out += CUT
     return bytes(out)
 
 
 def main():
     print(f"\n{'='*60}")
-    print(f"  TEST STAMPANTE Hotel Delfino")
+    print(f"  TEST STAMPANTE Hotel Delfino v2 (safe)")
     print(f"  IP: {PRINTER_IP}:{PRINTER_PORT}  -  Copie: {COPIES}")
     print(f"{'='*60}\n")
 
@@ -81,41 +101,22 @@ def main():
     print(f"Lunghezza dati: {len(data)} bytes\n")
 
     for i in range(COPIES):
-        print(f"→ Invio copia {i+1}/{COPIES}...", end=" ", flush=True)
+        print(f"  -> Invio copia {i+1}/{COPIES}...", end=" ", flush=True)
         try:
             with socket.create_connection((PRINTER_IP, PRINTER_PORT), timeout=8) as s:
                 s.settimeout(8)
                 s.sendall(data)
             print("OK")
-        except socket.timeout:
-            print("\n  ❌ TIMEOUT: la stampante non risponde entro 8 secondi.")
-            print(f"     Verifica che {PRINTER_IP} sia raggiungibile dal PC.")
-            print(f"     Apri CMD e digita:  ping {PRINTER_IP}")
-            sys.exit(2)
-        except ConnectionRefusedError:
-            print("\n  ❌ CONNESSIONE RIFIUTATA: la porta 9100 non risponde.")
-            print(f"     L'RCH Print! è acceso? Verifica con un browser:")
-            print(f"     http://{PRINTER_IP}")
-            sys.exit(2)
         except Exception as e:
-            print(f"\n  ❌ ERRORE: {type(e).__name__}: {e}")
+            print(f"\n  X errore: {type(e).__name__}: {e}\n")
             sys.exit(2)
+        time.sleep(0.8)  # wait longer between copies so the cut completes
 
-        if i < COPIES - 1:
-            time.sleep(0.4)  # piccolo respiro tra le copie
-
-    print(f"\n✅ Dati inviati. Controlla la stampante!\n")
-    print("Se la stampante:")
-    print("  • Stampa il testo leggibile          → tutto OK, integrazione pronta")
-    print("  • Non stampa nulla                  → controlla cavo seriale RCH ↔ stampante")
-    print("  • Stampa caratteri strani           → non è ESC/POS, scrivimi")
-    print("  • Si accende un LED ma non stampa   → problema baudrate (di solito 9600 o 115200)")
+    print(f"\nFatto. Controlla la stampante!\n")
 
 
 if __name__ == "__main__":
     try:
         main()
-        if sys.platform.startswith("win"):
-            input("\nPremi INVIO per chiudere...")
     except KeyboardInterrupt:
-        print("\nAnnullato dall'utente.")
+        print("\nAnnullato.")
