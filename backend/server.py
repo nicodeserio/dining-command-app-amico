@@ -701,7 +701,23 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
         if not order:
             return None
         dow = int(order.get("day_of_week", 0))
-        # Group items by category and pre-format short names
+        # Build allergen lookup from the menu of that day (item_id -> allergens list)
+        allergen_by_id: dict = {}
+        menu_doc = await db.menus.find_one({"day_of_week": dow}, {"_id": 0})
+        kids_doc = await db.kids_menu.find_one({"_id": "main"}, {"_id": 0})
+        for doc in (menu_doc, kids_doc):
+            if not doc:
+                continue
+            for cat in (doc.get("categories") or []):
+                for it in (cat.get("items") or []):
+                    if it.get("id"):
+                        allergen_by_id[it["id"]] = it.get("allergens", []) or []
+            # Also walk variants (mare/terra)
+            for v in (doc.get("variants") or []):
+                for cat in (v.get("categories") or []):
+                    for it in (cat.get("items") or []):
+                        if it.get("id"):
+                            allergen_by_id[it["id"]] = it.get("allergens", []) or []
         cat_order = ["antipasto", "primi", "secondi", "kids_primi", "kids_secondi", "kids_freddi", "dolce"]
         cat_labels = {
             "antipasto": "ANTIPASTO",
@@ -726,6 +742,7 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
                 "qty": int(it.get("quantity", 1) or 1),
                 "side": it.get("side"),
                 "side_name": it.get("side_name_it"),
+                "allergens": allergen_by_id.get(it.get("item_id"), []),
             }
             groups.setdefault(cat, []).append(line)
         sections = []
