@@ -758,6 +758,7 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
         sections_map: dict = {k: {} for k in sec_order}
         total_orders = len(orders)
         total_dishes = 0
+        sides_total = {"INS": 0, "CONT": 0}
         for o in orders:
             for it in o.get("items", []):
                 cat = it.get("category_key", "")
@@ -770,12 +771,24 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
                 row = sections_map[cat].setdefault(name, {"qty": 0})
                 row["qty"] += qv
                 total_dishes += qv
+                if it.get("side") == "INS":
+                    sides_total["INS"] += qv
+                elif it.get("side") == "CONT":
+                    sides_total["CONT"] += qv
         sections_out = []
         for key in sec_order:
             rows = [{"name": n, "qty": v["qty"]} for n, v in sections_map[key].items()]
             rows.sort(key=lambda r: (-r["qty"], r["name"]))
             if rows:
                 sections_out.append({"label": sec_labels[key], "rows": rows})
+        # Aggiungi sezione CONTORNI con i conteggi totali di Insalata e Contorno
+        if sides_total["INS"] > 0 or sides_total["CONT"] > 0:
+            contorni_rows = []
+            if sides_total["INS"] > 0:
+                contorni_rows.append({"name": "Insalata", "qty": sides_total["INS"]})
+            if sides_total["CONT"] > 0:
+                contorni_rows.append({"name": "Contorno", "qty": sides_total["CONT"]})
+            sections_out.append({"label": "CONTORNI", "rows": contorni_rows})
         return {
             "kind": "summary",
             "hotel_name": hotel_name,
