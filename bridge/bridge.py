@@ -122,18 +122,26 @@ def render_order(p: dict) -> bytes:
     out += _txt("-" * 32) + LINE
 
     # Sections
+    # On an 80mm printer with DOUBLE_ON (2x width) we fit ~24 columns.
+    # Right-align the qty so it sits flush at the right edge of the paper.
+    TOTAL = 24
     for sec in p.get("sections", []):
         out += BOLD_ON + _txt(sec.get("label", "")) + BOLD_OFF + LINE
         for row in sec.get("rows", []):
-            name = (row.get("name") or "")[:24]
+            full_name = row.get("name") or ""
             qty = int(row.get("qty", 1) or 1)
-            line = f"{name:<24}x {qty}"
-            # If a side is present, append a short marker (+ INS / + CONT)
             side = row.get("side")
             if side == "INS":
-                line = f"{name:<22}INS x {qty}"
+                qty_str = f"+INS x{qty}"
             elif side == "CONT":
-                line = f"{name:<22}CON x {qty}"
+                qty_str = f"+CON x{qty}"
+            else:
+                qty_str = f"x{qty}"
+            # Leave at least 1 space between name and qty
+            name_max = max(1, TOTAL - len(qty_str) - 1)
+            name = full_name[:name_max]
+            pad = max(1, TOTAL - len(name) - len(qty_str))
+            line = name + (" " * pad) + qty_str
             out += DOUBLE_ON + _txt(line) + DOUBLE_OFF + LINE
         out += LINE
 
@@ -174,9 +182,14 @@ def render_summary(p: dict) -> bytes:
     for sec in p.get("sections", []):
         out += BOLD_ON + _txt(sec.get("label", "")) + BOLD_OFF + LINE
         for row in sec.get("rows", []):
-            name = (row.get("name") or "")[:24]
+            full_name = row.get("name") or ""
             qty = int(row.get("qty", 1) or 1)
-            out += DOUBLE_ON + _txt(f"{name:<24}x {qty}") + DOUBLE_OFF + LINE
+            qty_str = f"x{qty}"
+            TOTAL_S = 24
+            name_max = max(1, TOTAL_S - len(qty_str) - 1)
+            name = full_name[:name_max]
+            pad = max(1, TOTAL_S - len(name) - len(qty_str))
+            out += DOUBLE_ON + _txt(name + (" " * pad) + qty_str) + DOUBLE_OFF + LINE
         out += LINE
 
     out += FEED(4) + CUT

@@ -80,6 +80,19 @@ export const api = {
     request<any>(`/admin/menus/${day}`, { method: "PUT", body: payload, auth: true }),
   dailySummary: (date: string) =>
     request<any>(`/orders/summary/${date}`, { auth: true }),
+  roomsStatus: (date: string) =>
+    request<{
+      date: string;
+      ordered: string[];
+      missing: string[];
+      unknown: string[];
+      total_rooms: number;
+      ordered_count: number;
+      missing_count: number;
+      unknown_count: number;
+      total_orders: number;
+    }>(`/admin/rooms-status/${date}`, { auth: true }),
+  hotelRooms: () => request<{ rooms: string[]; count: number }>("/admin/rooms", { auth: true }),
   // Printing
   printStatus: () => request<any>("/admin/print/status", { auth: true }),
   testPrint: () => request<any>("/admin/print/test", { method: "POST", auth: true }),

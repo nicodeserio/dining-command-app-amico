@@ -14,15 +14,22 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { api, clearToken, getToken } from "@/src/api";
+import { DateField, todayISO } from "@/src/components/DateField";
 import { dayName } from "@/src/i18n";
 import { useLang } from "@/src/lang-context";
 import { COLORS, FONTS, RADII, SPACING } from "@/src/theme";
 import { useT } from "@/src/ui";
 
-function todayISO(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+type RoomsStatus = {
+  ordered: string[];
+  missing: string[];
+  unknown: string[];
+  ordered_count: number;
+  missing_count: number;
+  unknown_count: number;
+  total_rooms: number;
+  total_orders: number;
+};
 
 export default function AdminOrders() {
   const router = useRouter();
@@ -33,11 +40,16 @@ export default function AdminOrders() {
   const [refreshing, setRefreshing] = useState(false);
   const [date, setDate] = useState(todayISO());
   const [table, setTable] = useState("");
+  const [status, setStatus] = useState<RoomsStatus | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await api.listOrders({ date: date || undefined, table: table || undefined });
+      const [res, st] = await Promise.all([
+        api.listOrders({ date: date || undefined, table: table || undefined }),
+        api.roomsStatus(date || todayISO()).catch(() => null),
+      ]);
       setOrders(res.orders || []);
+      setStatus(st as RoomsStatus | null);
     } catch (e: any) {
       if (String(e?.message).toLowerCase().includes("token") || String(e?.message).includes("401")) {
         router.replace("/admin/login");
@@ -115,18 +127,13 @@ export default function AdminOrders() {
       </View>
 
       <View style={styles.filters}>
-        <View style={[styles.filterField, { flex: 1.4 }]}>
-          <Text style={styles.filterLabel}>{tt("filter_date")}</Text>
-          <TextInput
-            testID="filter-date"
-            value={date}
-            onChangeText={setDate}
-            onSubmitEditing={load}
-            placeholder="YYYY-MM-DD"
-            style={styles.filterInput}
-            placeholderTextColor={COLORS.textMuted}
-          />
-        </View>
+        <DateField
+          testID="filter-date"
+          value={date}
+          onChange={(d) => { setDate(d); }}
+          label={tt("filter_date")}
+          style={{ flex: 1.4 }}
+        />
         <View style={[styles.filterField, { flex: 1 }]}>
           <Text style={styles.filterLabel}>{tt("filter_table")}</Text>
           <TextInput
@@ -154,6 +161,7 @@ export default function AdminOrders() {
           keyExtractor={(o) => o.id}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} />}
           contentContainerStyle={{ padding: SPACING.md, paddingBottom: 80 }}
+          ListHeaderComponent={status ? <RoomsStatusBanner status={status} /> : null}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Ionicons name="restaurant-outline" size={48} color={COLORS.textMuted} />
@@ -194,6 +202,98 @@ export default function AdminOrders() {
   );
 }
 
+/* ---------- Rooms status banner (top of list) ---------- */
+function RoomsStatusBanner({ status }: { status: RoomsStatus }) {
+  return (
+    <View style={banner.wrap}>
+      <View style={banner.summaryRow}>
+        <View style={[banner.pillBase, banner.pillOk]}>
+          <Ionicons name="checkmark-circle" size={14} color="#fff" />
+          <Text style={banner.pillTxt}>Ordinato: {status.ordered_count}</Text>
+        </View>
+        <View style={[banner.pillBase, banner.pillMiss]}>
+          <Ionicons name="close-circle" size={14} color="#fff" />
+          <Text style={banner.pillTxt}>Mancano: {status.missing_count}</Text>
+        </View>
+        {status.unknown_count > 0 ? (
+          <View style={[banner.pillBase, banner.pillWarn]}>
+            <Ionicons name="warning" size={14} color="#fff" />
+            <Text style={banner.pillTxt}>Sconosciute: {status.unknown_count}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      <Text style={banner.sectionTitle}>✅ Hanno ordinato ({status.ordered_count})</Text>
+      <View style={banner.chipsWrap}>
+        {status.ordered.length === 0 ? (
+          <Text style={banner.emptyTxt}>—</Text>
+        ) : (
+          status.ordered.map((r) => (
+            <View key={`o-${r}`} style={banner.chipOrdered}>
+              <Text style={banner.chipTxtOrdered}>{r}</Text>
+            </View>
+          ))
+        )}
+      </View>
+
+      <Text style={[banner.sectionTitle, { marginTop: SPACING.sm }]}>❌ Non hanno ordinato ({status.missing_count})</Text>
+      <View style={banner.chipsWrap}>
+        {status.missing.length === 0 ? (
+          <Text style={banner.emptyTxt}>—</Text>
+        ) : (
+          status.missing.map((r) => (
+            <View key={`m-${r}`} style={banner.chipMissing}>
+              <Text style={banner.chipTxtMissing}>{r}</Text>
+            </View>
+          ))
+        )}
+      </View>
+
+      {status.unknown.length > 0 ? (
+        <>
+          <Text style={[banner.sectionTitle, { marginTop: SPACING.sm, color: COLORS.warning }]}>
+            ⚠️ Camere sconosciute ({status.unknown_count})
+          </Text>
+          <View style={banner.chipsWrap}>
+            {status.unknown.map((r, idx) => (
+              <View key={`u-${idx}`} style={banner.chipUnknown}>
+                <Ionicons name="warning" size={12} color={COLORS.warning} />
+                <Text style={banner.chipTxtUnknown}>{r}</Text>
+              </View>
+            ))}
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+const banner = StyleSheet.create({
+  wrap: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  summaryRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: SPACING.sm },
+  pillBase: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  pillOk: { backgroundColor: "#16a34a" },
+  pillMiss: { backgroundColor: "#dc2626" },
+  pillWarn: { backgroundColor: "#d97706" },
+  pillTxt: { color: "#fff", fontWeight: "800", fontSize: 12 },
+  sectionTitle: { fontSize: 12, fontWeight: "800", color: COLORS.textMain, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.4 },
+  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  chipOrdered: { backgroundColor: "#dcfce7", borderWidth: 1, borderColor: "#86efac", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  chipTxtOrdered: { color: "#166534", fontWeight: "700", fontSize: 13 },
+  chipMissing: { backgroundColor: "#fee2e2", borderWidth: 1, borderColor: "#fca5a5", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  chipTxtMissing: { color: "#991b1b", fontWeight: "700", fontSize: 13 },
+  chipUnknown: { backgroundColor: "#fef3c7", borderWidth: 1, borderColor: "#fcd34d", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 4 },
+  chipTxtUnknown: { color: "#92400e", fontWeight: "700", fontSize: 13 },
+  emptyTxt: { color: COLORS.textMuted, fontSize: 13, fontStyle: "italic", paddingHorizontal: 4 },
+});
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.background },
   header: {
@@ -224,6 +324,7 @@ const styles = StyleSheet.create({
   filterInput: {
     backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border,
     borderRadius: RADII.md, paddingHorizontal: SPACING.sm, paddingVertical: 10, fontSize: 13, color: COLORS.textMain,
+    minHeight: 44,
   },
   applyBtn: {
     width: 42, height: 42, borderRadius: RADII.md, backgroundColor: COLORS.primary,

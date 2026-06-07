@@ -7,25 +7,32 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
+import { DateField, todayISO } from "@/src/components/DateField";
 import { COLORS, FONTS, RADII, SPACING } from "@/src/theme";
 import { Button } from "@/src/ui";
 
-function todayISO(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
+type RoomsStatus = {
+  ordered: string[];
+  missing: string[];
+  unknown: string[];
+  ordered_count: number;
+  missing_count: number;
+  unknown_count: number;
+  total_rooms: number;
+  total_orders: number;
+};
 
 export default function DailySummary() {
   const router = useRouter();
   const [date, setDate] = useState(todayISO());
   const [summary, setSummary] = useState<any | null>(null);
+  const [status, setStatus] = useState<RoomsStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -33,8 +40,12 @@ export default function DailySummary() {
     setErr(null);
     setLoading(true);
     try {
-      const s = await api.dailySummary(date);
+      const [s, st] = await Promise.all([
+        api.dailySummary(date),
+        api.roomsStatus(date).catch(() => null),
+      ]);
       setSummary(s);
+      setStatus(st as RoomsStatus | null);
     } catch (e: any) {
       setErr(e?.message || "Errore");
     } finally {
@@ -56,15 +67,7 @@ export default function DailySummary() {
 
       <View style={styles.toolbar}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.label}>Data</Text>
-          <TextInput
-            testID="summary-date"
-            value={date}
-            onChangeText={setDate}
-            placeholder="YYYY-MM-DD"
-            style={styles.input}
-            placeholderTextColor={COLORS.textMuted}
-          />
+          <DateField testID="summary-date" value={date} onChange={setDate} label="Data" />
         </View>
         <View style={{ width: 130, marginLeft: SPACING.sm, alignSelf: "flex-end" }}>
           <Button testID="summary-load-btn" label="Calcola" onPress={load} loading={loading} fullWidth />
@@ -107,27 +110,11 @@ export default function DailySummary() {
           <View style={styles.center}><ActivityIndicator color={COLORS.primary} /></View>
         ) : null}
 
+        {/* Banner camere (sostituisce le 4 card precedenti) */}
+        {status ? <RoomsStatusBanner status={status} /> : null}
+
         {summary ? (
           <View testID="summary-content">
-            <View style={styles.statsRow}>
-              <View style={styles.statBox}>
-                <Text style={styles.statValue}>{summary.total_orders}</Text>
-                <Text style={styles.statLabel}>Comande</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={styles.statValue}>{summary.total_dishes}</Text>
-                <Text style={styles.statLabel}>Piatti totali</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={styles.statValue}>{summary.sides_total.INS}</Text>
-                <Text style={styles.statLabel}>+ INS</Text>
-              </View>
-              <View style={styles.statBox}>
-                <Text style={styles.statValue}>{summary.sides_total.CONT}</Text>
-                <Text style={styles.statLabel}>+ CONT</Text>
-              </View>
-            </View>
-
             {summary.sections.length === 0 ? (
               <Text style={styles.empty}>Nessuna comanda per questa data</Text>
             ) : null}
@@ -154,21 +141,107 @@ export default function DailySummary() {
   );
 }
 
+/* ---------- Rooms status banner ---------- */
+function RoomsStatusBanner({ status }: { status: RoomsStatus }) {
+  return (
+    <View style={banner.wrap}>
+      <View style={banner.summaryRow}>
+        <View style={[banner.pillBase, banner.pillOk]}>
+          <Ionicons name="checkmark-circle" size={14} color="#fff" />
+          <Text style={banner.pillTxt}>Ordinato: {status.ordered_count}</Text>
+        </View>
+        <View style={[banner.pillBase, banner.pillMiss]}>
+          <Ionicons name="close-circle" size={14} color="#fff" />
+          <Text style={banner.pillTxt}>Mancano: {status.missing_count}</Text>
+        </View>
+        {status.unknown_count > 0 ? (
+          <View style={[banner.pillBase, banner.pillWarn]}>
+            <Ionicons name="warning" size={14} color="#fff" />
+            <Text style={banner.pillTxt}>Sconosciute: {status.unknown_count}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      <Text style={banner.sectionTitle}>✅ Hanno ordinato ({status.ordered_count})</Text>
+      <View style={banner.chipsWrap}>
+        {status.ordered.length === 0 ? (
+          <Text style={banner.emptyTxt}>—</Text>
+        ) : (
+          status.ordered.map((r) => (
+            <View key={`o-${r}`} style={banner.chipOrdered}>
+              <Text style={banner.chipTxtOrdered}>{r}</Text>
+            </View>
+          ))
+        )}
+      </View>
+
+      <Text style={[banner.sectionTitle, { marginTop: SPACING.sm }]}>❌ Non hanno ordinato ({status.missing_count})</Text>
+      <View style={banner.chipsWrap}>
+        {status.missing.length === 0 ? (
+          <Text style={banner.emptyTxt}>—</Text>
+        ) : (
+          status.missing.map((r) => (
+            <View key={`m-${r}`} style={banner.chipMissing}>
+              <Text style={banner.chipTxtMissing}>{r}</Text>
+            </View>
+          ))
+        )}
+      </View>
+
+      {status.unknown.length > 0 ? (
+        <>
+          <Text style={[banner.sectionTitle, { marginTop: SPACING.sm, color: COLORS.warning }]}>
+            ⚠️ Camere sconosciute ({status.unknown_count})
+          </Text>
+          <View style={banner.chipsWrap}>
+            {status.unknown.map((r, idx) => (
+              <View key={`u-${idx}`} style={banner.chipUnknown}>
+                <Ionicons name="warning" size={12} color={COLORS.warning} />
+                <Text style={banner.chipTxtUnknown}>{r}</Text>
+              </View>
+            ))}
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+const banner = StyleSheet.create({
+  wrap: {
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: SPACING.md,
+    marginBottom: SPACING.md,
+  },
+  summaryRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: SPACING.sm },
+  pillBase: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  pillOk: { backgroundColor: "#16a34a" },
+  pillMiss: { backgroundColor: "#dc2626" },
+  pillWarn: { backgroundColor: "#d97706" },
+  pillTxt: { color: "#fff", fontWeight: "800", fontSize: 12 },
+  sectionTitle: { fontSize: 12, fontWeight: "800", color: COLORS.textMain, marginBottom: 6, textTransform: "uppercase", letterSpacing: 0.4 },
+  chipsWrap: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  chipOrdered: { backgroundColor: "#dcfce7", borderWidth: 1, borderColor: "#86efac", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  chipTxtOrdered: { color: "#166534", fontWeight: "700", fontSize: 13 },
+  chipMissing: { backgroundColor: "#fee2e2", borderWidth: 1, borderColor: "#fca5a5", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+  chipTxtMissing: { color: "#991b1b", fontWeight: "700", fontSize: 13 },
+  chipUnknown: { backgroundColor: "#fef3c7", borderWidth: 1, borderColor: "#fcd34d", paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, flexDirection: "row", alignItems: "center", gap: 4 },
+  chipTxtUnknown: { color: "#92400e", fontWeight: "700", fontSize: 13 },
+  emptyTxt: { color: COLORS.textMuted, fontSize: 13, fontStyle: "italic" },
+});
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.background },
   header: { flexDirection: "row", alignItems: "center", padding: SPACING.sm, borderBottomWidth: 1, borderBottomColor: COLORS.border },
   iconBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
   headerTitle: { flex: 1, textAlign: "center", fontFamily: FONTS.heading, fontSize: 18, fontWeight: "700", color: COLORS.textMain },
   toolbar: { flexDirection: "row", paddingHorizontal: SPACING.md, paddingTop: SPACING.md },
-  label: { fontSize: 11, color: COLORS.textMuted, fontWeight: "700", textTransform: "uppercase", marginBottom: 4 },
-  input: { backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderRadius: RADII.md, paddingHorizontal: SPACING.md, paddingVertical: 12, fontSize: 14, color: COLORS.textMain },
   err: { color: COLORS.error, marginBottom: SPACING.sm, textAlign: "center", fontWeight: "600" },
   center: { alignItems: "center", justifyContent: "center", paddingVertical: SPACING.xl },
   empty: { textAlign: "center", color: COLORS.textMuted, marginTop: SPACING.xl },
-  statsRow: { flexDirection: "row", gap: SPACING.sm, marginBottom: SPACING.md },
-  statBox: { flex: 1, alignItems: "center", padding: SPACING.md, borderRadius: RADII.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
-  statValue: { fontFamily: FONTS.heading, fontSize: 24, fontWeight: "700", color: COLORS.primary },
-  statLabel: { fontSize: 11, color: COLORS.textMuted, textTransform: "uppercase", letterSpacing: 0.5, marginTop: 2 },
   section: { backgroundColor: COLORS.surface, borderRadius: RADII.lg, borderWidth: 1, borderColor: COLORS.border, padding: SPACING.md, marginBottom: SPACING.md },
   sectionTitle: { fontSize: 12, fontWeight: "800", color: COLORS.primary, letterSpacing: 1, marginBottom: SPACING.sm },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: COLORS.border },

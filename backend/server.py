@@ -23,6 +23,7 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdf_canvas
 from starlette.middleware.cors import CORSMiddleware
 
+from rooms import HOTEL_ROOMS, compute_rooms_status, normalize_room
 from seed_data import ALLERGEN_LEGEND, FROZEN_NOTE, WEEK_MENUS
 from seed_kids import KIDS_MENU
 
@@ -529,6 +530,32 @@ async def orders_summary(date: str, _=Depends(get_current_admin)) -> dict:
         "sides_total": sides_total,
         "sections": out_sections,
     }
+
+
+@api.get("/admin/rooms-status/{date}")
+async def admin_rooms_status(date: str, _=Depends(get_current_admin)) -> dict:
+    """Status camere per una data: chi ha ordinato, chi no, e camere sconosciute.
+
+    Restituisce:
+    - ordered: lista camere canoniche che hanno ordinato (in ordine master)
+    - missing: camere della lista master che NON hanno ordinato
+    - unknown: input ospite non riconosciuti (con warning lato UI)
+    - total_rooms, ordered_count, missing_count, unknown_count
+    - total_orders: numero totale di ordini ricevuti
+    """
+    cursor = db.orders.find({"created_at": {"$regex": f"^{date}"}}, {"_id": 0, "room_number": 1})
+    orders = await cursor.to_list(length=10000)
+    raw_rooms = [o.get("room_number", "") for o in orders]
+    res = compute_rooms_status(raw_rooms)
+    res["date"] = date
+    res["total_orders"] = len(raw_rooms)
+    return res
+
+
+@api.get("/admin/rooms")
+async def admin_rooms(_=Depends(get_current_admin)) -> dict:
+    """Lista master delle camere dell'hotel."""
+    return {"rooms": HOTEL_ROOMS, "count": len(HOTEL_ROOMS)}
 
 
 @api.get("/orders/{order_id}")
