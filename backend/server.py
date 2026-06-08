@@ -12,7 +12,7 @@ import qrcode
 import resend
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, status
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -563,6 +563,21 @@ async def admin_rooms_status(date: str, _=Depends(get_current_admin)) -> dict:
 async def admin_rooms(_=Depends(get_current_admin)) -> dict:
     """Lista master delle camere dell'hotel."""
     return {"rooms": HOTEL_ROOMS, "count": len(HOTEL_ROOMS)}
+
+
+@app.get("/download/source")
+async def download_source() -> FileResponse:
+    """Scarica lo zip del codice sorgente (per migrazione su nuovo job Emergent).
+    Endpoint pubblico temporaneo, rimuovere dopo la migrazione.
+    """
+    path = Path(__file__).resolve().parent / "dining-command-app.zip"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="archivio non disponibile")
+    return FileResponse(
+        path=str(path),
+        filename="dining-command-app.zip",
+        media_type="application/zip",
+    )
 
 
 @api.get("/orders/{order_id}")
