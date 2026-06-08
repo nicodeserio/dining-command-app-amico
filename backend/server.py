@@ -565,7 +565,7 @@ async def admin_rooms(_=Depends(get_current_admin)) -> dict:
     return {"rooms": HOTEL_ROOMS, "count": len(HOTEL_ROOMS)}
 
 
-@app.get("/download/source")
+@api.get("/download/source")
 async def download_source() -> FileResponse:
     """Scarica lo zip del codice sorgente (per migrazione su nuovo job Emergent).
     Endpoint pubblico temporaneo, rimuovere dopo la migrazione.
