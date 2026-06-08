@@ -34,16 +34,23 @@ logger = logging.getLogger("hotel_delfino")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 
 # Config
+# Tutti i valori sensibili sono letti dalle variabili d'ambiente.
+# In produzione (Emergent → Manage deployments → Secrets) imposta:
+#   - MONGO_URL          (obbligatoria, già protetta nel .env)
+#   - JWT_SECRET         (CAMBIA in produzione, default solo per dev locale)
+#   - ADMIN_EMAIL_SEED   (email primo amministratore - default admin@hotel.com)
+#   - ADMIN_PASSWORD_SEED (password iniziale - DEVE essere cambiata in produzione)
+#   - RESEND_API_KEY     (opzionale, solo se attivi invio email)
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ.get("DB_NAME", "hotel_delfino")
-JWT_SECRET = os.environ.get("JWT_SECRET", "delfino-super-secret-change-me")
+JWT_SECRET = os.environ.get("JWT_SECRET", "delfino-dev-secret-change-in-production")
 JWT_ALGO = "HS256"
 JWT_EXPIRE_HOURS = 24
 
-ADMIN_EMAIL_SEED = "admin@hotel.com"
-ADMIN_PASSWORD_SEED = "admin123"
+ADMIN_EMAIL_SEED = os.environ.get("ADMIN_EMAIL_SEED", "admin@hotel.com")
+ADMIN_PASSWORD_SEED = os.environ.get("ADMIN_PASSWORD_SEED", "admin123")
 
-HOTEL_NAME = "Hotel Delfino - Isola d'Elba"
+HOTEL_NAME = os.environ.get("HOTEL_NAME", "Hotel Delfino - Isola d'Elba")
 
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 if RESEND_API_KEY:
