@@ -37,8 +37,21 @@ type LineItem = {
   cooking?: "rare" | "medium" | "well_done";
 };
 
-// Cooking counters per item-id: counts per cooking type (must sum to total qty)
-type CookingCounts = { rare: number; medium: number; well_done: number };
+// Cooking counters per item-id: each cooking has its own side breakdown.
+// counts[cooking][side] = number of portions with that combo.
+// e.g. { rare: {INS: 1, CONT: 0}, medium: {INS: 0, CONT: 2}, well_done: {INS: 0, CONT: 0} }
+type CookingSideCounts = {
+  rare:      { INS: number; CONT: number };
+  medium:    { INS: number; CONT: number };
+  well_done: { INS: number; CONT: number };
+};
+const emptyCookingSide = (): CookingSideCounts => ({
+  rare:      { INS: 0, CONT: 0 },
+  medium:    { INS: 0, CONT: 0 },
+  well_done: { INS: 0, CONT: 0 },
+});
+const sumCookingSide = (c: CookingSideCounts): number =>
+  c.rare.INS + c.rare.CONT + c.medium.INS + c.medium.CONT + c.well_done.INS + c.well_done.CONT;
 
 // Localized labels for cooking choices (cached for confirm screen)
 const COOKING_LABELS: Record<string, Record<string, string>> = {
@@ -58,36 +71,19 @@ export default function OrderScreen() {
   const [allergenLegend, setAllergenLegend] = useState<any[]>([]);
   const [quantities, setQuantities] = useState<Quantities>({});
   const [secondi, setSecondi] = useState<SecondiQty>({});
-  // Cooking counters per item-id (used by secondi that declare a "cooking" option).
-  // The sum rare+medium+well_done must equal the dish total quantity.
-  const [cookingChoices, setCookingChoices] = useState<Record<string, CookingCounts>>({});
+  // Cooking + side counters per item-id (used by secondi that declare a "cooking" option).
+  // Each portion is described by (cooking, side). Replaces the simpler `secondi` map for
+  // those items: the dish total quantity is the sum of all sub-counters.
+  const [cookingChoices, setCookingChoices] = useState<Record<string, CookingSideCounts>>({});
 
-  // Helper: bump cooking count by +/- delta, but never exceed total qty (sum) and never go below 0.
-  const bumpCooking = (itemId: string, key: keyof CookingCounts, delta: number, totalQty: number) => {
+  // Bump combo (cooking, side) by +/- delta. Min 0.
+  const bumpCookCombo = (itemId: string, cook: "rare" | "medium" | "well_done", side: "INS" | "CONT", delta: number) => {
     setCookingChoices((prev) => {
-      const cur = prev[itemId] || { rare: 0, medium: 0, well_done: 0 };
-      const sum = cur.rare + cur.medium + cur.well_done;
-      if (delta > 0 && sum >= totalQty) return prev; // already covers all portions
-      const nextVal = Math.max(0, cur[key] + delta);
-      const next = { ...cur, [key]: nextVal };
+      const cur = prev[itemId] || emptyCookingSide();
+      const nextVal = Math.max(0, Math.min(20, cur[cook][side] + delta));
+      const nextCook = { ...cur[cook], [side]: nextVal };
+      const next = { ...cur, [cook]: nextCook };
       return { ...prev, [itemId]: next };
-    });
-  };
-
-  // Helper: trim cooking counts when total qty decreases so that sum<=newTotal.
-  const trimCookingTo = (itemId: string, newTotal: number) => {
-    setCookingChoices((prev) => {
-      const cur = prev[itemId];
-      if (!cur) return prev;
-      let { rare, medium, well_done } = cur;
-      let excess = rare + medium + well_done - newTotal;
-      while (excess > 0) {
-        if (well_done > 0) { well_done--; excess--; continue; }
-        if (medium > 0) { medium--; excess--; continue; }
-        if (rare > 0) { rare--; excess--; continue; }
-        break;
-      }
-      return { ...prev, [itemId]: { rare, medium, well_done } };
     });
   };
   // For mare/terra days: independent count per variant key (Mare AND Terra together allowed)
@@ -242,12 +238,14 @@ export default function OrderScreen() {
       Object.values(m).forEach((q) => { dishes += q; });
     });
     Object.values(secondi).forEach((v) => { dishes += v.INS + v.CONT + v.NONE; });
+    // Cooking-driven items (Angus etc.): sum all combos
+    Object.values(cookingChoices).forEach((c) => { dishes += sumCookingSide(c); });
     // For mare/terra menus, sum across both variants (Mare + Terra)
     if (menu?.variants_mode === "mare_terra") {
       dishes += Object.values(variantCounts).reduce((s, n) => s + (n || 0), 0);
     }
     return { dishes };
-  }, [quantities, secondi, menu, variantCounts]);
+  }, [quantities, secondi, menu, variantCounts, cookingChoices]);
 
   // Build the items array for submit AND for the confirm summary screen.
   const computedItems: LineItem[] = useMemo(() => {
@@ -311,52 +309,57 @@ export default function OrderScreen() {
     });
     const secondiCat = menu.categories.find((c: any) => c.key === "secondi");
     if (secondiCat) {
+      // Branch A: items with cooking → emit one line per (cooking, side) combo with qty
+      for (const it of secondiCat.items) {
+        if (!it.cooking) continue;
+        const counts = cookingChoices[it.id];
+        if (!counts) continue;
+        const cookOpts = ["rare", "medium", "well_done"] as const;
+        for (const ck of cookOpts) {
+          for (const sd of ["INS", "CONT"] as const) {
+            const q = counts[ck][sd];
+            if (q <= 0) continue;
+            const sideOpt = sd === "INS" ? sideOptions.ins : sideOptions.cont;
+            const payload: LineItem = {
+              item_id: it.id,
+              category_key: "secondi",
+              name_it: it.name.it,
+              short_it: it.short_it || it.name.it.split(" ")[0],
+              quantity: q,
+              cooking: ck,
+            };
+            if (sideOpt) {
+              payload.side = sd;
+              payload.side_name_it = sideOpt.name.it;
+            }
+            out.push(payload);
+          }
+        }
+      }
+      // Branch B: standard secondi (no cooking) → emit by INS/CONT/NONE
       for (const [itemId, splits] of Object.entries(secondi)) {
         const found = secondiCat.items.find((i: any) => i.id === itemId);
-        if (!found) continue;
-        const total = (splits.INS || 0) + (splits.CONT || 0) + (splits.NONE || 0);
-        if (total <= 0) continue;
-        // Build a "side pool" of length `total`: first all INS, then CONT, then NONE
-        const sidePool: ("INS" | "CONT" | "NONE")[] = [];
-        for (let i = 0; i < splits.INS; i++) sidePool.push("INS");
-        for (let i = 0; i < splits.CONT; i++) sidePool.push("CONT");
-        for (let i = 0; i < splits.NONE; i++) sidePool.push("NONE");
-        // Build a "cooking pool" if the item has cooking counts; otherwise use undefined
-        const cookCounts = cookingChoices[itemId];
-        const cookingPool: (("rare" | "medium" | "well_done") | undefined)[] = [];
-        if (cookCounts && found.cooking) {
-          for (let i = 0; i < cookCounts.rare; i++) cookingPool.push("rare");
-          for (let i = 0; i < cookCounts.medium; i++) cookingPool.push("medium");
-          for (let i = 0; i < cookCounts.well_done; i++) cookingPool.push("well_done");
-        }
-        while (cookingPool.length < total) cookingPool.push(undefined);
-        // Pair each portion (cooking[i] + side[i]) and aggregate identical pairs
-        const agg: Record<string, LineItem> = {};
-        for (let i = 0; i < total; i++) {
-          const cook = cookingPool[i];
-          const sd = sidePool[i] || "NONE";
-          const key = `${cook || "-"}|${sd}`;
-          if (!agg[key]) {
-            const payload: LineItem = {
-              item_id: itemId,
-              category_key: "secondi",
-              name_it: found.name.it,
-              short_it: found.short_it || found.name.it.split(" ")[0],
-              quantity: 0,
-            };
-            if (sd === "INS" && sideOptions.ins) {
-              payload.side = "INS";
-              payload.side_name_it = sideOptions.ins.name.it;
-            } else if (sd === "CONT" && sideOptions.cont) {
-              payload.side = "CONT";
-              payload.side_name_it = sideOptions.cont.name.it;
-            }
-            if (cook) payload.cooking = cook;
-            agg[key] = payload;
+        if (!found || found.cooking) continue; // already handled above
+        const variants: ("INS" | "CONT" | "NONE")[] = ["INS", "CONT", "NONE"];
+        for (const v of variants) {
+          const q = splits[v];
+          if (!q || q <= 0) continue;
+          const payload: LineItem = {
+            item_id: itemId,
+            category_key: "secondi",
+            name_it: found.name.it,
+            short_it: found.short_it || found.name.it.split(" ")[0],
+            quantity: q,
+          };
+          if (v === "INS" && sideOptions.ins) {
+            payload.side = "INS";
+            payload.side_name_it = sideOptions.ins.name.it;
+          } else if (v === "CONT" && sideOptions.cont) {
+            payload.side = "CONT";
+            payload.side_name_it = sideOptions.cont.name.it;
           }
-          agg[key].quantity += 1;
+          out.push(payload);
         }
-        for (const p of Object.values(agg)) out.push(p);
       }
     }
     return out;
@@ -379,30 +382,9 @@ export default function OrderScreen() {
       setAlertVisible(true);
       return;
     }
-    // Verifica scelte cottura obbligatorie
-    const secondiCat = menu?.categories?.find((c: any) => c.key === "secondi");
-    if (secondiCat) {
-      for (const it of secondiCat.items || []) {
-        const splits = secondi[it.id];
-        const total = (splits?.INS || 0) + (splits?.CONT || 0) + (splits?.NONE || 0);
-        if (total > 0 && it.cooking?.required) {
-          const c = cookingChoices[it.id] || { rare: 0, medium: 0, well_done: 0 };
-          const sum = c.rare + c.medium + c.well_done;
-          if (sum !== total) {
-            const missing = total - sum;
-            setErrorMsg(
-              lang === "en"
-                ? `Please choose cooking style for ${missing} portion(s) of: ${it.name.en}`
-                : lang === "de"
-                ? `Bitte Garung wählen für ${missing} Portion(en) von: ${it.name.de}`
-                : `Seleziona la cottura per ${missing} porzione/i di: ${it.name.it}`,
-            );
-            setAlertVisible(true);
-            return;
-          }
-        }
-      }
-    }
+    // Verifica scelte cottura obbligatorie - non serve più validazione qui,
+    // perché ogni porzione di un piatto con cooking ha già intrinsecamente
+    // cottura+contorno scelti dall'utente (vedi UI a matrice).
     setConfirmOpen(true);
   };
 
@@ -431,6 +413,78 @@ export default function OrderScreen() {
 
   const renderItem = (cat: any, it: any, opts: { kids?: boolean } = {}) => {
     if (cat.key === "secondi") {
+      // Branch A: items with mandatory cooking → matrix UI (cooking × side)
+      if (it.cooking && Array.isArray(it.cooking.options)) {
+        const counts = cookingChoices[it.id] || emptyCookingSide();
+        const total = sumCookingSide(counts);
+        const isOn = total > 0;
+        const cookOpts = it.cooking.options as { value: "rare"|"medium"|"well_done"; label: any }[];
+        // Build side label/availability info once
+        const sideList: { key: "INS"|"CONT"; label: string }[] = [];
+        if (sideOptions.ins) sideList.push({ key: "INS", label: `+ ${pickLocale(sideOptions.ins.name, lang)}` });
+        if (sideOptions.cont) sideList.push({ key: "CONT", label: `+ ${pickLocale(sideOptions.cont.name, lang)}` });
+        return (
+          <View key={it.id} style={[styles.item, isOn && styles.itemOn]} testID={`dish-${it.id}`}>
+            <View style={styles.itemRow}>
+              <View style={{ flex: 1, paddingRight: SPACING.sm }}>
+                <Text style={styles.itemTitle}>{pickLocale(it.name, lang)}</Text>
+                {it.allergens?.length ? (
+                  <View style={styles.allergRow}>
+                    {it.allergens.map((a: string) => <AllergenBadge key={a} code={a} />)}
+                  </View>
+                ) : null}
+              </View>
+              <Text style={[styles.qtyValue, isOn && styles.qtyValueOn]} testID={`qty-value-${it.id}`}>{total}</Text>
+            </View>
+            <Text style={styles.cookingHint}>
+              {lang === "en" ? "Choose cooking + side for each portion" : lang === "de" ? "Wähle Garung + Beilage pro Portion" : "Scegli cottura + contorno per ogni porzione"}
+            </Text>
+            {cookOpts.map((opt) => {
+              const ck = opt.value;
+              const cookCount = counts[ck].INS + counts[ck].CONT;
+              return (
+                <View key={ck} style={styles.cookGroup} testID={`cooking-${it.id}-${ck}`}>
+                  <View style={styles.cookGroupHead}>
+                    <Text style={[styles.cookGroupTitle, cookCount > 0 && { color: COLORS.primary }]}>
+                      {pickLocale(opt.label, lang)}
+                    </Text>
+                    <Text style={[styles.cookGroupCount, cookCount > 0 && { color: COLORS.primary, fontWeight: "800" }]}>{cookCount}</Text>
+                  </View>
+                  {sideList.map((sd) => {
+                    const v = counts[ck][sd.key];
+                    return (
+                      <View key={sd.key} style={styles.variantRow} testID={`combo-${it.id}-${ck}-${sd.key}`}>
+                        <Text style={styles.variantLabel}>{sd.label}</Text>
+                        <View style={styles.qtyControls}>
+                          <TouchableOpacity
+                            testID={`combo-${it.id}-${ck}-${sd.key}-minus`}
+                            onPress={() => bumpCookCombo(it.id, ck, sd.key, -1)}
+                            disabled={v === 0}
+                            style={[styles.qtyBtnSmall, v === 0 && styles.qtyBtnDisabled]}
+                            activeOpacity={0.7}
+                          >
+                            <Ionicons name="remove" size={14} color={v === 0 ? COLORS.textMuted : COLORS.primary} />
+                          </TouchableOpacity>
+                          <Text style={[styles.qtyValueSmall, v > 0 && styles.qtyValueOn]}>{v}</Text>
+                          <TouchableOpacity
+                            testID={`combo-${it.id}-${ck}-${sd.key}-plus`}
+                            onPress={() => bumpCookCombo(it.id, ck, sd.key, +1)}
+                            style={styles.qtyBtnSmall}
+                            activeOpacity={0.7}
+                          >
+                            <Ionicons name="add" size={14} color={COLORS.primary} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
+              );
+            })}
+          </View>
+        );
+      }
+      // Branch B: standard secondi (existing behavior with INS/CONT/NONE)
       const splits = secondi[it.id] || { INS: 0, CONT: 0, NONE: 0 };
       const total = splits.INS + splits.CONT + splits.NONE;
       const isOn = total > 0;
@@ -468,58 +522,6 @@ export default function OrderScreen() {
           </View>
           {isOn ? (
             <View style={{ marginTop: SPACING.sm }}>
-              {/* Picker cottura - obbligatorio per piatti con `cooking.required` */}
-              {it.cooking && Array.isArray(it.cooking.options) ? (() => {
-                const counts = cookingChoices[it.id] || { rare: 0, medium: 0, well_done: 0 };
-                const sum = counts.rare + counts.medium + counts.well_done;
-                const missing = total - sum;
-                const isComplete = sum === total && total > 0;
-                return (
-                <View style={styles.cookingRow} testID={`cooking-${it.id}`}>
-                  <View style={styles.cookingHead}>
-                    <Text style={[styles.cookingLabel, isComplete && { color: COLORS.primary }]}>
-                      {lang === "en" ? "Cooking *" : lang === "de" ? "Garung *" : "Cottura *"}
-                    </Text>
-                    <Text style={[styles.cookingCounter, !isComplete && { color: COLORS.error }]}>
-                      {sum}/{total}{missing > 0 ? ` · ${missing} ${lang === "en" ? "missing" : lang === "de" ? "fehlt" : "mancano"}` : ""}
-                    </Text>
-                  </View>
-                  {it.cooking.options.map((opt: any) => {
-                    const key = opt.value as keyof CookingCounts;
-                    const v = counts[key];
-                    const canAdd = sum < total;
-                    return (
-                      <View key={opt.value} style={styles.cookingItemRow} testID={`cooking-${it.id}-${opt.value}`}>
-                        <Text style={[styles.cookingItemLabel, v > 0 && { fontWeight: "700", color: COLORS.primary }]}>
-                          {pickLocale(opt.label, lang)}
-                        </Text>
-                        <View style={styles.qtyControls}>
-                          <TouchableOpacity
-                            testID={`cooking-${it.id}-${opt.value}-minus`}
-                            onPress={() => bumpCooking(it.id, key, -1, total)}
-                            disabled={v === 0}
-                            style={[styles.qtyBtnSmall, v === 0 && styles.qtyBtnDisabled]}
-                            activeOpacity={0.7}
-                          >
-                            <Ionicons name="remove" size={14} color={v === 0 ? COLORS.textMuted : COLORS.primary} />
-                          </TouchableOpacity>
-                          <Text style={[styles.qtyValueSmall, v > 0 && styles.qtyValueOn]}>{v}</Text>
-                          <TouchableOpacity
-                            testID={`cooking-${it.id}-${opt.value}-plus`}
-                            onPress={() => bumpCooking(it.id, key, +1, total)}
-                            disabled={!canAdd}
-                            style={[styles.qtyBtnSmall, !canAdd && styles.qtyBtnDisabled]}
-                            activeOpacity={0.7}
-                          >
-                            <Ionicons name="add" size={14} color={!canAdd ? COLORS.textMuted : COLORS.primary} />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    );
-                  })}
-                </View>
-                );
-              })() : null}
               {(["INS", "CONT"] as const).map((variant) => {
                 if (variant === "INS" && !sideOptions.ins) return null;
                 if (variant === "CONT" && !sideOptions.cont) return null;
@@ -871,14 +873,19 @@ const styles = StyleSheet.create({
   qtyValueOnKids: { color: COLORS.secondary, fontSize: 18 },
   variantRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
   variantLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500", paddingRight: SPACING.sm },
-  // Cooking picker
-  cookingRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
+  // Cooking matrix (cooking groups × side counters)
+  cookingHint: { fontSize: 11, fontStyle: "italic", color: COLORS.textMuted, marginTop: 4, marginBottom: 4 },
+  cookGroup: { marginTop: 8, paddingTop: 6, paddingBottom: 4, paddingHorizontal: 8, backgroundColor: COLORS.primaryLight, borderRadius: 8 },
+  cookGroupHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingBottom: 4, borderBottomWidth: 1, borderBottomColor: COLORS.border, borderStyle: "dashed" },
+  cookGroupTitle: { fontSize: 14, fontWeight: "700", color: COLORS.textMain, textTransform: "uppercase", letterSpacing: 0.4 },
+  cookGroupCount: { fontSize: 14, color: COLORS.textMuted, fontWeight: "700" },
+  // Cooking picker (legacy, unused)
+  cookingRow: { paddingVertical: 8 },
   cookingHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 6 },
   cookingLabel: { fontSize: 13, color: COLORS.error, fontWeight: "700" },
   cookingCounter: { fontSize: 12, fontWeight: "700", color: COLORS.textMuted },
   cookingItemRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 4 },
-  cookingItemLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500", paddingRight: SPACING.sm },
-  // Legacy (unused now, kept to avoid runtime errors if referenced)
+  cookingItemLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500" },
   cookingChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   cookingChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 999, borderWidth: 1.5, borderColor: COLORS.border, backgroundColor: COLORS.surface },
   cookingChipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
