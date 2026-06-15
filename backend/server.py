@@ -145,6 +145,8 @@ class SelectedItem(BaseModel):
     quantity: int = Field(default=1, ge=1, le=99)
     side: Optional[Literal["INS", "CONT"]] = None
     side_name_it: Optional[str] = None
+    # Opzione cottura (es. per Angus): "rare" | "medium" | "well_done"
+    cooking: Optional[Literal["rare", "medium", "well_done"]] = None
 
 
 class OrderCreate(BaseModel):
@@ -786,11 +788,17 @@ async def _build_print_payload(kind: str, ref_id: str) -> Optional[dict]:
                 cat_order.append(cat) if cat not in cat_order else None
             is_kid = cat.startswith("kids_")
             name = (it.get("name_it") if is_kid else (it.get("short_it") or it.get("name_it"))) or ""
+            # Append cooking style to the dish name for the receipt (e.g. "Angus (al sangue)")
+            cooking_map = {"rare": "al sangue", "medium": "media", "well_done": "ben cotto"}
+            cooking_v = it.get("cooking")
+            if cooking_v and cooking_v in cooking_map:
+                name = f"{name} ({cooking_map[cooking_v]})"
             line = {
                 "name": name,
                 "qty": int(it.get("quantity", 1) or 1),
                 "side": it.get("side"),
                 "side_name": it.get("side_name_it"),
+                "cooking": cooking_v,
             }
             groups.setdefault(cat, []).append(line)
         sections = []

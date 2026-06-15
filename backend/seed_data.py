@@ -18,7 +18,14 @@ WEEK_MENUS: Dict[int, Dict] = {
             ]},
             {"key": "secondi", "title": {"it": "Secondi", "en": "Main courses", "de": "Hauptgerichte"}, "items": [
                 {"id": "lun-s1", "name": {"it": "Suprema di merluzzo scottato in padella", "en": "Pan-seared cod supreme", "de": "Gebratenes Kabeljaufilet"}, "allergens": ["P"]},
-                {"id": "lun-s2", "name": {"it": "Angus alla griglia con erbe aromatiche", "en": "Grilled Angus with herbs", "de": "Gegrilltes Angus mit Kräutern"}, "allergens": []},
+                {"id": "lun-s2", "name": {"it": "Angus alla griglia con erbe aromatiche", "en": "Grilled Angus with herbs", "de": "Gegrilltes Angus mit Kräutern"}, "allergens": [], "cooking": {
+                    "required": True,
+                    "options": [
+                        {"value": "rare", "label": {"it": "Al sangue", "en": "Rare", "de": "Blutig"}},
+                        {"value": "medium", "label": {"it": "Media", "en": "Medium", "de": "Medium"}},
+                        {"value": "well_done", "label": {"it": "Ben cotto", "en": "Well done", "de": "Durchgebraten"}},
+                    ]
+                }},
                 {"id": "lun-s3", "name": {"it": "Chips di pollo con salsa aioli", "en": "Chicken chips with aioli sauce", "de": "Hähnchen-Chips mit Aioli"}, "allergens": ["G", "U"]},
             ]},
             {"key": "contorni", "title": {"it": "Contorni", "en": "Sides", "de": "Beilagen"}, "items": [

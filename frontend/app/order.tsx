@@ -34,6 +34,14 @@ type LineItem = {
   quantity: number;
   side?: "INS" | "CONT";
   side_name_it?: string;
+  cooking?: "rare" | "medium" | "well_done";
+};
+
+// Localized labels for cooking choices (cached for confirm screen)
+const COOKING_LABELS: Record<string, Record<string, string>> = {
+  rare:      { it: "Al sangue",  en: "Rare",       de: "Blutig" },
+  medium:    { it: "Media",      en: "Medium",     de: "Medium" },
+  well_done: { it: "Ben cotto",  en: "Well done",  de: "Durchgebraten" },
 };
 
 export default function OrderScreen() {
@@ -47,6 +55,8 @@ export default function OrderScreen() {
   const [allergenLegend, setAllergenLegend] = useState<any[]>([]);
   const [quantities, setQuantities] = useState<Quantities>({});
   const [secondi, setSecondi] = useState<SecondiQty>({});
+  // Cooking choice per item-id (only used by secondi that declare a "cooking" option)
+  const [cookingChoices, setCookingChoices] = useState<Record<string, "rare" | "medium" | "well_done">>({});
   // For mare/terra days: independent count per variant key (Mare AND Terra together allowed)
   const [variantCounts, setVariantCounts] = useState<Record<string, number>>({});
   const [table, setTable] = useState("");
@@ -287,6 +297,10 @@ export default function OrderScreen() {
             payload.side = "CONT";
             payload.side_name_it = sideOptions.cont.name.it;
           }
+          // Cottura (se selezionata)
+          if (cookingChoices[itemId]) {
+            payload.cooking = cookingChoices[itemId];
+          }
           out.push(payload);
         }
       }
@@ -310,6 +324,25 @@ export default function OrderScreen() {
       setErrorMsg(tt("please_select"));
       setAlertVisible(true);
       return;
+    }
+    // Verifica scelte cottura obbligatorie
+    const secondiCat = menu?.categories?.find((c: any) => c.key === "secondi");
+    if (secondiCat) {
+      for (const it of secondiCat.items || []) {
+        const splits = secondi[it.id];
+        const total = (splits?.INS || 0) + (splits?.CONT || 0) + (splits?.NONE || 0);
+        if (total > 0 && it.cooking?.required && !cookingChoices[it.id]) {
+          setErrorMsg(
+            lang === "en"
+              ? `Please choose cooking style for: ${it.name.en}`
+              : lang === "de"
+              ? `Bitte Garung wählen für: ${it.name.de}`
+              : `Seleziona la cottura per: ${it.name.it}`,
+          );
+          setAlertVisible(true);
+          return;
+        }
+      }
     }
     setConfirmOpen(true);
   };
@@ -376,6 +409,32 @@ export default function OrderScreen() {
           </View>
           {isOn ? (
             <View style={{ marginTop: SPACING.sm }}>
+              {/* Picker cottura - obbligatorio per piatti con `cooking.required` */}
+              {it.cooking && Array.isArray(it.cooking.options) ? (
+                <View style={styles.cookingRow} testID={`cooking-${it.id}`}>
+                  <Text style={styles.cookingLabel}>
+                    {lang === "en" ? "Cooking *" : lang === "de" ? "Garung *" : "Cottura *"}
+                  </Text>
+                  <View style={styles.cookingChips}>
+                    {it.cooking.options.map((opt: any) => {
+                      const selected = cookingChoices[it.id] === opt.value;
+                      return (
+                        <TouchableOpacity
+                          key={opt.value}
+                          testID={`cooking-${it.id}-${opt.value}`}
+                          onPress={() => setCookingChoices((p) => ({ ...p, [it.id]: opt.value }))}
+                          style={[styles.cookingChip, selected && styles.cookingChipOn]}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={[styles.cookingChipTxt, selected && styles.cookingChipTxtOn]}>
+                            {pickLocale(opt.label, lang)}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
               {(["INS", "CONT"] as const).map((variant) => {
                 if (variant === "INS" && !sideOptions.ins) return null;
                 if (variant === "CONT" && !sideOptions.cont) return null;
@@ -727,6 +786,25 @@ const styles = StyleSheet.create({
   qtyValueOnKids: { color: COLORS.secondary, fontSize: 18 },
   variantRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 6, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
   variantLabel: { flex: 1, fontSize: 14, color: COLORS.textMain, fontWeight: "500", paddingRight: SPACING.sm },
+  // Cooking picker
+  cookingRow: { paddingVertical: 8, borderTopWidth: 1, borderTopColor: COLORS.border, borderStyle: "dashed" },
+  cookingLabel: { fontSize: 13, color: COLORS.error, fontWeight: "700", marginBottom: 6 },
+  cookingChips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  cookingChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: COLORS.border,
+    backgroundColor: COLORS.surface,
+    minHeight: 36,
+    minWidth: 84,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  cookingChipOn: { backgroundColor: COLORS.primary, borderColor: COLORS.primary },
+  cookingChipTxt: { fontSize: 13, color: COLORS.textMain, fontWeight: "600" },
+  cookingChipTxtOn: { color: "#fff", fontWeight: "700" },
   kidsBlock: { marginTop: SPACING.xl, padding: SPACING.md, borderRadius: RADII.lg, backgroundColor: COLORS.secondaryLight, borderWidth: 1, borderColor: COLORS.secondary },
   kidsHeader: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: SPACING.sm },
   kidsTitle: { fontFamily: FONTS.heading, fontSize: 20, fontWeight: "700", color: COLORS.secondary },
